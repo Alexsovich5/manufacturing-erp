@@ -1,12 +1,11 @@
 /*
  * Production Scheduler
- * IT Administrator - Zambaiti (2017)
  *
  * Optimizes production scheduling based on order priorities,
  * machine availability, and material constraints.
  */
 
-package com.zambaiti.erp;
+package com.example.erp;
 
 import java.sql.*;
 import java.util.*;

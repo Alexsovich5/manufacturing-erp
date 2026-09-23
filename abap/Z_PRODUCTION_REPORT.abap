@@ -1,6 +1,5 @@
 *----------------------------------------------------------------------*
 * Program: Z_PRODUCTION_REPORT
-* Author:  Alexander Efrem - IT Administrator, Zambaiti (2017)
 * Description: Custom production reporting for manufacturing KPIs
 *----------------------------------------------------------------------*
 
@@ -61,7 +60,7 @@ FORM display_report.
     lv_efficiency = ( lv_completed / lv_total_orders ) * 100.
   ENDIF.
 
-  WRITE: / 'Production Report - Zambaiti Manufacturing'.
+  WRITE: / 'Production Report'.
   WRITE: / '=========================================='.
   ULINE.
   WRITE: / 'Total Orders:', lv_total_orders.

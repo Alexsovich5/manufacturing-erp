@@ -1,5 +1,4 @@
 -- Manufacturing ERP Database Schema
--- IT Administrator - Zambaiti (2017)
 -- Oracle Database 12c
 
 CREATE TABLE production_orders (
