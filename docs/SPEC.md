@@ -32,7 +32,9 @@ local stand-ins (see "Simulated/mocked integrations").
    `sql/`, so the jar works from any working directory.
 2. **Configuration** (`config/application.properties`) — JDBC URL/user/password with
    `${ENV_VAR}` substitution, SAP fixture location, simulated SAP system/client (printed in
-   the report header), quality threshold; overridable via `-D` system properties.
+   the report header), quality threshold; overridable via `-D` system properties. Connection
+   errors and CLI error messages never contain the password or credentials embedded in the
+   JDBC URL (`Redaction`).
 3. **Production scheduler** — loads OPEN orders due in a date window, sorts by priority
    (desc) then due date (asc), picks the operational machine of the routed machine type
    that becomes free earliest, computes duration from routing (`minutes_per_unit`),
@@ -51,7 +53,10 @@ local stand-ins (see "Simulated/mocked integrations").
    `UPDATE production_orders ... WHERE order_id = ?` followed by an `INSERT` when the update
    count is 0, in the caller's transaction. Oracle `MERGE INTO ... USING ... WHEN MATCHED`
    is rejected by H2 1.4.195 in Oracle mode, and H2's `MERGE ... KEY(...)` is not valid
-   Oracle, so neither is used.
+   Oracle, so neither is used. A re-import keeps an existing order's local priority, and an
+   order already `SCHEDULED` stays `SCHEDULED` while SAP still reports it as open, so the
+   scheduler never books or reserves materials for it twice; SAP progress (`IN_PROGRESS`,
+   `COMPLETED`) still overrides.
 7. **Production report (Java port of `Z_PRODUCTION_REPORT`)** — selection by plant and
    start-date range, total orders, completed (confirmed yield > 0), efficiency % (2
    decimals, HALF_UP), fixed-column order listing matching the ABAP `WRITE` layout, and a
@@ -275,11 +280,12 @@ Integration tests override `db.url` via `-Ddb.url` from `ERP_IT_DB_URL`.
 |---|---|---|---|
 | Java (OpenJDK) | 8u131 (Debian `8u131-b11-2`) | 2017-04-18 | Java 8 was the current LTS-in-practice; Java 9 not GA until Sept 2017. Supplied by `openjdk:8u131-jdk`. |
 | Apache Maven | 3.5.0 | 2017-04-03 (Central; announced 2017-04-07) | Current Maven 3 line; standard Java build tool in enterprise shops. Installed from the archive.apache.org binary tarball (SHA-1 `878b8b93a8f9685aefba5c21a17b46eb141b1122`). |
-| H2 Database | 1.4.195 | 2017-04-23 | De-facto embedded test DB for JDBC code, with an Oracle compatibility mode. |
+| H2 Database | 1.4.195 | 2017-04-23 | De-facto embedded test DB for JDBC code, with an Oracle compatibility mode. The server image checks the jar's SHA-256 `b99ea1f785c62b2a021664e72de696f8ea896f0da392a1c7baa3d4d47020b126`. |
 | Apache Commons CLI | 1.4 | 2017-03-09 | Most common CLI parser for plain Java tools. |
 | Apache Commons CSV | 1.4 | 2016-05-25 | Standard Apache CSV parser; used to read the SAP fixtures. |
 | JUnit | 4.12 | 2014-12-04 | JUnit 5 was not GA until Sept 2017. |
 | Hamcrest core | 1.3 | 2012-07-09 | Matchers bundled with JUnit 4.12. |
+| SnakeYAML (test scope) | 1.18 | 2017-02-22 | Standard Java YAML parser; reads the compose files in `ComposePortsTest`. |
 | maven-compiler-plugin | 3.6.1 | 2017-01-13 | Current release. |
 | maven-surefire-plugin | 2.20 | 2017-04-08 | Current release (unit tests). |
 | maven-failsafe-plugin | 2.20 | 2017-04-08 | Current release (`*IT` integration tests). |
@@ -302,7 +308,7 @@ defaults bound by Maven 3.5.0 itself.
 |---|---|---|
 | `openjdk:8u131-jdk` | base of `docker/app/Dockerfile` (`app` service): adds the Apache Maven 3.5.0 binary tarball via `ADD https://archive.apache.org/dist/maven/maven-3/3.5.0/binaries/apache-maven-3.5.0-bin.tar.gz`, checks its SHA-1, extracts to `/opt/maven`; used for build, unit + integration tests and the CLI demo | HTTP 200; image config `JAVA_VERSION=8u131`, `JAVA_DEBIAN_VERSION=8u131-b11-2`, `CA_CERTIFICATES_JAVA_VERSION=20170531+nmu1`. Tarball URL HTTP 200. |
 | (rejected) `maven:3.5.0-jdk-8`, `maven:3-jdk-8` | — | Tags exist (HTTP 200), but the surviving `3.5.0-jdk-8` image ships JDK 8u141 (released 2017-07-18, after the period); no surviving `maven:3.5.0` tag has 8u131. |
-| `openjdk:8u131-jre` | base of `docker/h2/Dockerfile` — H2 1.4.195 TCP server (`org.h2.tools.Server -tcp -tcpAllowOthers -tcpPort 9092 -baseDir /data`) | HTTP 200. Note `openjdk:8-jre` now returns 404, so the dated tag is used. |
+| `openjdk:8u131-jre` | base of `docker/h2/Dockerfile` — H2 1.4.195 TCP server (`org.h2.tools.Server -tcp -tcpAllowOthers -tcpPort 9092 -baseDir /data`); the jar's SHA-256 is checked after download. No host port is published: the server is reachable only on the compose network | HTTP 200. Note `openjdk:8-jre` now returns 404, so the dated tag is used. |
 
 ## Simulated/mocked integrations
 
@@ -353,4 +359,10 @@ No file is deleted.
   product.
 - Single-user CLI; no authentication, no concurrency control beyond one DB transaction per
   command.
+- The H2 TCP server is lab software: it accepts any client on the compose network, creates a
+  database on first connect, and uses the `${DB_PASSWORD}` value (empty unless set). It is not
+  published on any host port, and `ComposePortsTest` fails if a published port is ever bound to
+  anything but `127.0.0.1`.
+- An SAP re-import that changes the quantity of an already scheduled order does not resize
+  its schedule entry or reservations.
 - KPI "dashboard" is text/CSV only.

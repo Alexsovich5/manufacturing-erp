@@ -23,7 +23,9 @@ public final class Sequences {
         }
         try (PreparedStatement ps = conn.prepareStatement("SELECT " + sequenceName + ".NEXTVAL FROM dual");
              ResultSet rs = ps.executeQuery()) {
-            rs.next();
+            if (!rs.next()) {
+                throw new SQLException("Sequence " + sequenceName + " returned no value");
+            }
             return rs.getLong(1);
         }
     }

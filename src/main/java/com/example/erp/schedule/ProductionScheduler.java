@@ -1,10 +1,3 @@
-/*
- * Production Scheduler
- *
- * Optimizes production scheduling based on order priorities,
- * machine availability, and material constraints.
- */
-
 package com.example.erp.schedule;
 
 import java.sql.Connection;

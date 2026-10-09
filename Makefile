@@ -5,10 +5,15 @@ PLANT ?= 1000
 FROM ?= 2017-03-01
 TO ?= 2017-03-31
 
-.PHONY: test build jar shell clean smoke demo down
+.PHONY: test compose-config build jar shell clean smoke demo down
 
-test:
+test: compose-config
 	$(COMPOSE) run --rm app mvn -B $(MVN_ARGS) verify
+
+# Rendered compose configuration, checked by ComposePortsTest.
+compose-config:
+	mkdir -p target
+	$(COMPOSE) config > target/compose.rendered.yml
 
 build:
 	$(COMPOSE) run --rm app mvn -B $(MVN_ARGS) -DskipTests package

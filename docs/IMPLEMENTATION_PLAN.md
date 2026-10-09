@@ -550,3 +550,65 @@ Rewrite README to match the implemented system
 Describe what is implemented and tested, name the simulated SAP and
 Oracle stand-ins, and list the repository layout.
 ```
+
+---
+
+## T15 — Security and hygiene hardening
+
+**Goal:** Review the whole repository for injection, secret leakage, unverified downloads,
+exposed services, data-corrupting re-runs and hygiene problems; fix what was found, test
+first.
+
+**Found and changed**
+- *SAP re-import undid scheduling (major).* `SapOrderImporter` overwrote the local status
+  with the SAP mapping, so re-importing a released order that had already been scheduled
+  set it back to `OPEN`; the next `schedule` run booked a second slot and reserved its
+  materials again. The importer now keeps `SCHEDULED` while SAP still reports the order as
+  open (SAP progress to `IN_PROGRESS`/`COMPLETED` still wins) and keeps the order's local
+  priority. Tests: `SapOrderImporterTest` (scheduled kept, progress applied, priority kept),
+  `MainTest.reimportAfterScheduleDoesNotScheduleOrReserveTwice` (no new schedule rows,
+  reservations or movements after import → schedule → import → schedule).
+- *Credentials in error output (major).* A connect failure printed the JDBC URL verbatim
+  (`No suitable driver found for jdbc:oracle:thin:user/password@...`). New
+  `config/Redaction` masks Oracle thin `user/password@`, URL `user:password@` and
+  `password=`/`pwd=` properties; `Database.open` rethrows connect failures with a scrubbed
+  message (SQL state and vendor code kept, driver exception not chained), and `Main` scrubs
+  every error message of the configured `db.password`. Tests: `RedactionTest`,
+  `DatabaseTest` (no credential anywhere in the exception chain; vendor code 28000 kept),
+  `MainTest` with the sentinel password `S3NTINEL-pw` for wrong password, refused
+  connection, credential-bearing Oracle/PostgreSQL/SQL Server URLs and a `PASSWORD=` URL
+  property — the sentinel never reaches stdout or stderr.
+- *Unverified download (major).* `docker/h2/Dockerfile` fetched the H2 jar without a
+  checksum; it now checks SHA-256
+  `b99ea1f785c62b2a021664e72de696f8ea896f0da392a1c7baa3d4d47020b126` (matches the SHA-1
+  published on Maven Central). `build/DockerfilesTest` fails if any Dockerfile uses
+  `http://`, an apt/curl/wget verification bypass (`--allow-unauthenticated`, `--force-yes`,
+  `[trusted=yes]`, `AllowUnauthenticated`, `--no-check-gpg`, `--no-check-certificate`,
+  `--insecure`, `curl -k`) or an `ADD` of a URL whose file is not checked with
+  `sha1sum`/`sha256sum -c`.
+- *Published ports (required for this batch).* No service publishes a host port. New
+  `build/ComposePortsTest` parses `docker-compose.yml` and the rendered configuration, which
+  `make test` now writes first with `docker compose config` (`compose-config` target), and
+  fails if any published port is not bound to `127.0.0.1` or a service uses
+  `network_mode: host`. Adds `org.yaml:snakeyaml:1.18` (test scope, released 2017-02-22).
+  README and SPEC state that the H2 TCP server is lab software reachable only on the
+  compose network.
+- *Minor.* `Sequences.next` threw an unhelpful error if the sequence query returned no row;
+  it now raises a clear `SQLException`. Removed the class header in `ProductionScheduler`
+  that claimed it "optimizes" scheduling (the planner is greedy), and replaced the pom
+  description "Custom SAP ERP enhancements" with what the project does.
+
+**Checked, no change needed:** all SQL uses `PreparedStatement` (the one concatenated
+identifier, `Sequences.next`, is validated against an identifier pattern); `SchemaLoader`
+only loads fixed classpath script names; the fixture directory comes from the operator's
+config, not from command input; no web endpoint, deserialisation or shell execution exists;
+no `@author`, dated or era comments, debug output or AI mentions.
+
+**Acceptance:** `make smoke && make test && make demo && python3 ../../tools/check_period.py .`
+and `test -f target/surefire-reports/TEST-com.example.erp.build.ComposePortsTest.xml`,
+`TEST-com.example.erp.build.DockerfilesTest.xml`, `TEST-com.example.erp.config.RedactionTest.xml`.
+
+**Commit:**
+```
+Harden SAP re-import, credential output and image downloads
+```

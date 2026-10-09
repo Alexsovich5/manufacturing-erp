@@ -14,6 +14,8 @@ import com.example.erp.model.ProductionOrder;
 public class SapOrderImporter {
 
     static final int DEFAULT_PRIORITY = 5;
+    private static final String OPEN = "OPEN";
+    private static final String SCHEDULED = "SCHEDULED";
 
     private final OrderDao orders;
     private final SapOrderSource source;
@@ -27,12 +29,24 @@ public class SapOrderImporter {
      * Upserts every order of {@code plant} with scheduled start in {@code [from, to]}.
      * Status is mapped with {@link SapStatus}, the due date is the scheduled finish.
      *
+     * <p>Planning data owned locally survives a re-import: an existing order keeps its
+     * priority, and an order already SCHEDULED stays SCHEDULED while SAP still reports it
+     * as OPEN, so the scheduler does not book and reserve materials for it a second time.
+     *
      * @return the number of orders upserted
      */
     public int importOrders(String plant, Date from, Date to) throws SQLException {
         int n = 0;
         for (SapProductionOrder sap : source.fetchOrders(plant, from, to)) {
-            orders.upsert(toLocal(sap));
+            ProductionOrder order = toLocal(sap);
+            ProductionOrder existing = orders.findById(order.getOrderId());
+            if (existing != null) {
+                order.setPriority(existing.getPriority());
+                if (SCHEDULED.equals(existing.getStatus()) && OPEN.equals(order.getStatus())) {
+                    order.setStatus(SCHEDULED);
+                }
+            }
+            orders.upsert(order);
             n++;
         }
         return n;

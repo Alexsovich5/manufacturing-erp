@@ -132,6 +132,50 @@ public class SapOrderImporterTest {
     }
 
     @Test
+    public void reimportKeepsLocallyScheduledOrderScheduled() throws Exception {
+        ListSource source = new ListSource();
+        source.orders.add(sapOrder("000001000001", "REL", 100, 0));
+        SapOrderImporter importer = new SapOrderImporter(conn, source);
+        importer.importOrders("1000", day("20170301"), day("20170331"));
+        new OrderDao(conn).updateStatus("000001000001", "SCHEDULED");
+
+        importer.importOrders("1000", day("20170301"), day("20170331"));
+
+        assertEquals("SCHEDULED", new OrderDao(conn).findById("000001000001").getStatus());
+    }
+
+    @Test
+    public void reimportMovesScheduledOrderForwardWhenSapReportsProgress() throws Exception {
+        ListSource source = new ListSource();
+        source.orders.add(sapOrder("000001000001", "REL", 100, 0));
+        SapOrderImporter importer = new SapOrderImporter(conn, source);
+        importer.importOrders("1000", day("20170301"), day("20170331"));
+        new OrderDao(conn).updateStatus("000001000001", "SCHEDULED");
+
+        source.orders.clear();
+        source.orders.add(sapOrder("000001000001", "PCNF", 100, 30));
+        importer.importOrders("1000", day("20170301"), day("20170331"));
+
+        assertEquals("IN_PROGRESS", new OrderDao(conn).findById("000001000001").getStatus());
+    }
+
+    @Test
+    public void reimportKeepsLocalPriority() throws Exception {
+        ListSource source = new ListSource();
+        source.orders.add(sapOrder("000001000001", "REL", 100, 0));
+        SapOrderImporter importer = new SapOrderImporter(conn, source);
+        importer.importOrders("1000", day("20170301"), day("20170331"));
+        try (PreparedStatement ps = conn.prepareStatement(
+                "UPDATE production_orders SET priority = 9 WHERE order_id = '000001000001'")) {
+            ps.executeUpdate();
+        }
+
+        importer.importOrders("1000", day("20170301"), day("20170331"));
+
+        assertEquals(9, new OrderDao(conn).findById("000001000001").getPriority());
+    }
+
+    @Test
     public void importDoesNotCommit() throws Exception {
         SapOrderImporter importer = new SapOrderImporter(conn, new FakeSapGateway("classpath:sap-fixtures"));
         importer.importOrders("1000", day("20170301"), day("20170331"));

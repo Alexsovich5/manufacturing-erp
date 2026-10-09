@@ -14,9 +14,10 @@ Personal project built on the 2017-era stack (Java 8, Maven 3.5, H2 in Oracle mo
 - Oracle-style schema with sequences, routing, bill of materials and an inventory movement
   ledger, plus a matching drop script, loaded from the classpath — `sql/schema.sql`,
   `sql/drop.sql`, `SchemaLoader.java`; tested in `SchemaLoaderTest.java` and `SchemaIT.java`.
-- Configuration file with `${ENV_VAR}` substitution and `-D` overrides —
-  `config/application.properties`, `AppConfig.java`; tested in `AppConfigTest.java` and
-  `DatabaseTest.java`.
+- Configuration file with `${ENV_VAR}` substitution and `-D` overrides; connection and CLI
+  errors never print the database password or credentials embedded in the JDBC URL —
+  `config/application.properties`, `AppConfig.java`, `Redaction.java`, `Database.java`;
+  tested in `AppConfigTest.java`, `RedactionTest.java`, `DatabaseTest.java` and `MainTest.java`.
 - Production scheduler: open orders due in a window are sorted by priority then due date,
   placed on the earliest-free operational machine of the routed type, sized from the
   routing, checked and reserved against the bill of materials, and committed in one
@@ -31,7 +32,9 @@ Personal project built on the 2017-era stack (Java 8, Maven 3.5, H2 in Oracle mo
   overall, and a compliance report of orders below `quality.check.threshold` —
   `QualityControl.java`, `ComplianceReport.java`; tested in `QualityControlTest.java`.
 - SAP production-order import from AUFK/AFKO-shaped CSV fixtures behind the
-  `SapOrderSource` interface, with SAP status mapping and an UPDATE-then-INSERT upsert —
+  `SapOrderSource` interface, with SAP status mapping and an UPDATE-then-INSERT upsert; a
+  re-import keeps local priority and leaves already scheduled orders scheduled, so nothing is
+  booked or reserved twice —
   `FakeSapGateway.java`, `SapOrderImporter.java`, `aufk.csv`, `afko.csv`; tested in
   `FakeSapGatewayTest.java` and `SapOrderImporterTest.java`.
 - Java port of the `Z_PRODUCTION_REPORT` ABAP report: totals, completed orders,
@@ -47,7 +50,9 @@ Personal project built on the 2017-era stack (Java 8, Maven 3.5, H2 in Oracle mo
 - Dockerised build, test and demo: an `app` image with OpenJDK 8u131 and Maven 3.5.0, and a
   `db` image running an H2 TCP server in Oracle mode — `docker/app/Dockerfile`,
   `docker/h2/Dockerfile`, `docker-compose.yml`, `Makefile`; exercised by `SchemaIT.java`
-  and `EndToEndIT.java`.
+  and `EndToEndIT.java`. Both downloads in the images are checksum-verified
+  (`DockerfilesTest.java`), and no compose service publishes a port outside `127.0.0.1`
+  (`ComposePortsTest.java`, run against the rendered `docker compose config`).
 
 **Not implemented / known limitations**
 
@@ -68,12 +73,17 @@ Personal project built on the 2017-era stack (Java 8, Maven 3.5, H2 in Oracle mo
   calendars, and uses one routing step per product.
 - Single-user CLI with no authentication and no concurrency control beyond one database
   transaction per command.
+- The H2 TCP server is lab software: it accepts any client on the compose network, creates a
+  database on first connect and uses the `DB_PASSWORD` value (empty unless set). It publishes
+  no host port and is reachable only from the compose network.
+- An SAP re-import that changes the quantity of an already scheduled order does not resize
+  its schedule entry or reservations.
 
 ## Built with
 
 - **Java 8** (OpenJDK 8u131) with **Apache Maven 3.5.0**
 - **H2 Database 1.4.195** (Oracle mode), **Apache Commons CLI 1.4**, **Apache Commons CSV 1.4**
-- **JUnit 4.12** with Hamcrest core 1.3
+- **JUnit 4.12** with Hamcrest core 1.3; **SnakeYAML 1.18** (tests only, reads the compose files)
 - Maven plugins: compiler 3.6.1, surefire 2.20, failsafe 2.20, shade 3.0.0, jar 3.0.2,
   resources 3.0.2, enforcer 1.4.1
 - Docker images `openjdk:8u131-jdk` (build and CLI) and `openjdk:8u131-jre` (H2 server),
@@ -130,6 +140,7 @@ src/
             config/
               AppConfig.java
               ConfigException.java
+              Redaction.java
             db/
               BomDao.java
               Database.java
@@ -181,10 +192,14 @@ src/
       com/
         example/
           erp/
+            build/
+              ComposePortsTest.java
+              DockerfilesTest.java
             cli/
               MainTest.java
             config/
               AppConfigTest.java
+              RedactionTest.java
             db/
               DaoTest.java
               DatabaseTest.java

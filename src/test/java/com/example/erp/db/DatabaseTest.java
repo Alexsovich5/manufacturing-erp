@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.sql.Connection;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.Collections;
 import java.util.Properties;
 import java.util.UUID;
@@ -71,6 +72,40 @@ public class DatabaseTest {
             writer.createStatement().execute("SHUTDOWN");
             writer.close();
             reader.close();
+        }
+    }
+
+    @Test
+    public void connectionErrorCarriesNoCredentials() throws Exception {
+        String secret = "S3NTINEL-pw";
+        AppConfig cfg = config("db.url=jdbc:oracle:thin:erp_user/" + secret + "@db:1521/XE\n"
+                + "db.username=erp_user\ndb.password=" + secret + "\n");
+        try {
+            new Database(cfg).open();
+            fail("expected SQLException");
+        } catch (SQLException e) {
+            for (Throwable t = e; t != null; t = t.getCause()) {
+                assertFalse(String.valueOf(t), String.valueOf(t).contains(secret));
+            }
+            assertTrue(e.getMessage(), e.getMessage().contains("jdbc:oracle:thin:<redacted>@db:1521/XE"));
+        }
+    }
+
+    @Test
+    public void wrongPasswordKeepsVendorErrorCode() throws Exception {
+        String name = UUID.randomUUID().toString();
+        String url = "jdbc:h2:mem:" + name + ";DB_CLOSE_DELAY=-1";
+        Connection owner = java.sql.DriverManager.getConnection(url, "erp_user", "right");
+        try {
+            AppConfig cfg = config("db.url=" + url + "\ndb.username=erp_user\ndb.password=Xq7-bad-pw\n");
+            new Database(cfg).open();
+            fail("expected SQLException");
+        } catch (SQLException e) {
+            assertEquals(28000, e.getErrorCode());
+            assertFalse(e.getMessage(), e.getMessage().contains("Xq7-bad-pw"));
+        } finally {
+            owner.createStatement().execute("SHUTDOWN");
+            owner.close();
         }
     }
 

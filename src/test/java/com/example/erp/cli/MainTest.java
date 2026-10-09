@@ -174,6 +174,67 @@ public class MainTest {
     }
 
     @Test
+    public void reimportAfterScheduleDoesNotScheduleOrReserveTwice() throws Exception {
+        prepare();
+        assertEquals(err, 0, run("import-sap", "--plant", "1000", "--from", "2017-03-01", "--to", "2017-03-31"));
+        assertEquals(err, 0, run("schedule", "--from", "2017-03-01", "--to", "2017-03-31"));
+        int reserved = queryInt("SELECT SUM(quantity_reserved) FROM material_inventory");
+        int movements = queryInt("SELECT COUNT(*) FROM inventory_movements");
+
+        assertEquals(err, 0, run("import-sap", "--plant", "1000", "--from", "2017-03-01", "--to", "2017-03-31"));
+        assertEquals(err, 0, run("schedule", "--from", "2017-03-01", "--to", "2017-03-31"));
+
+        assertTrue(out, out.contains("Scheduled: 0"));
+        assertEquals(2, queryInt("SELECT COUNT(*) FROM production_schedule"));
+        assertEquals(2, queryInt("SELECT COUNT(*) FROM production_orders WHERE status = 'SCHEDULED'"));
+        assertEquals(reserved, queryInt("SELECT SUM(quantity_reserved) FROM material_inventory"));
+        assertEquals(movements, queryInt("SELECT COUNT(*) FROM inventory_movements"));
+    }
+
+    private static final String SENTINEL = "S3NTINEL-pw";
+
+    private void writeConfig(String url, String password) throws IOException {
+        String props = "db.url=" + url + "\n"
+                + "db.username=sa\n"
+                + "db.password=" + password + "\n"
+                + "sap.fixture.dir=classpath:sap-fixtures\n"
+                + "sap.system=DEV\n"
+                + "sap.client=100\n"
+                + "quality.check.threshold=95\n";
+        Files.write(config.toPath(), props.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private void assertFailsWithoutSecret(String url, String password) throws Exception {
+        writeConfig(url, password);
+        assertEquals(err, 2, run("inventory", "list"));
+        assertTrue(err, err.startsWith("Error: "));
+        assertTrue("password in stderr: " + err, !err.contains(SENTINEL));
+        assertTrue("password in stdout: " + out, !out.contains(SENTINEL));
+    }
+
+    @Test
+    public void wrongPasswordDoesNotRevealPassword() throws Exception {
+        assertFailsWithoutSecret(dbUrl, SENTINEL);
+    }
+
+    @Test
+    public void refusedConnectionDoesNotRevealPassword() throws Exception {
+        assertFailsWithoutSecret("jdbc:h2:tcp://127.0.0.1:1/erp;MODE=Oracle", SENTINEL);
+    }
+
+    @Test
+    public void credentialsInUnsupportedUrlAreNotPrinted() throws Exception {
+        assertFailsWithoutSecret("jdbc:oracle:thin:erp_user/" + SENTINEL + "@db:1521/XE", SENTINEL);
+        assertFailsWithoutSecret("jdbc:postgresql://erp_user:" + SENTINEL + "@db/erp", "");
+        assertFailsWithoutSecret("jdbc:sqlserver://db;user=erp_user;password=" + SENTINEL, "");
+    }
+
+    @Test
+    public void passwordPropertyInUrlIsNotPrinted() throws Exception {
+        assertFailsWithoutSecret("jdbc:h2:mem:" + UUID.randomUUID() + ";PASSWORD=" + SENTINEL + ";BOGUS=1", "");
+    }
+
+    @Test
     public void inventoryReceiveCommits() throws Exception {
         prepare();
         int before = queryInt("SELECT quantity_available FROM material_inventory WHERE material_id = 'RM-STEEL'");

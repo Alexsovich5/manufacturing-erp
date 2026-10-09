@@ -21,6 +21,7 @@ import org.apache.commons.cli.Options;
 import org.apache.commons.cli.ParseException;
 
 import com.example.erp.config.AppConfig;
+import com.example.erp.config.Redaction;
 import com.example.erp.db.Database;
 import com.example.erp.db.MaterialDao;
 import com.example.erp.db.SchemaLoader;
@@ -47,7 +48,8 @@ import com.example.erp.schedule.SkipReason;
  * <p>Arguments are validated before the configuration is read or a connection is opened;
  * a bad command line exits with {@value #EXIT_USAGE}. A command that uses the database
  * opens one connection, commits once when it succeeds and rolls back when it fails; a
- * database, validation or configuration failure exits with {@value #EXIT_DATA}.
+ * database, validation or configuration failure exits with {@value #EXIT_DATA}; its
+ * message is printed with the database password and URL credentials masked.
  * Dates are {@code yyyy-MM-dd} and both ends of a {@code --from}/{@code --to} range are
  * included.
  */
@@ -139,8 +141,9 @@ public class Main {
             return EXIT_USAGE;
         }
 
+        AppConfig config = null;
         try {
-            AppConfig config = AppConfig.load(Paths.get(configPath));
+            config = AppConfig.load(Paths.get(configPath));
             if (!prepared.usesDatabase) {
                 prepared.action.execute(null, config, out);
                 return EXIT_OK;
@@ -156,7 +159,7 @@ public class Main {
             }
             return EXIT_OK;
         } catch (SQLException | RuntimeException e) {
-            err.println("Error: " + describe(e));
+            err.println("Error: " + describe(e, config));
             return EXIT_DATA;
         }
     }
@@ -524,9 +527,14 @@ public class Main {
         return c.getTime();
     }
 
-    private static String describe(Exception e) {
+    /** The exception's message with the database password and URL credentials masked. */
+    private static String describe(Exception e, AppConfig config) {
         String message = e.getMessage();
-        return message == null || message.isEmpty() ? e.getClass().getSimpleName() : message;
+        if (message == null || message.isEmpty()) {
+            return e.getClass().getSimpleName();
+        }
+        String password = config == null ? null : config.get("db.password", null);
+        return Redaction.scrub(message, password);
     }
 
     private static void rollbackQuietly(Connection conn, Exception cause) {
