@@ -26,6 +26,7 @@ import com.example.erp.model.InventoryMovement;
 import com.example.erp.model.Machine;
 import com.example.erp.model.Material;
 import com.example.erp.model.ProductionOrder;
+import com.example.erp.model.QualityCheck;
 import com.example.erp.model.Routing;
 import com.example.erp.model.ScheduleEntry;
 
@@ -498,6 +499,80 @@ public class DaoTest {
         Map<String, Date> latest = dao.latestEndByMachine();
         assertEquals(1, latest.size());
         assertEquals(at("2017-03-01 11:30").getTime(), latest.get("CNC-01").getTime());
+    }
+
+    // ---- QualityDao ----
+
+    private static QualityCheck check(String orderId, String result, int defects) {
+        QualityCheck c = new QualityCheck();
+        c.setOrderId(orderId);
+        c.setInspectorId("QA-7");
+        c.setCheckType("VISUAL");
+        c.setResult(result);
+        c.setDefectsFound(defects);
+        return c;
+    }
+
+    @Test
+    public void qualityCheckInsertUsesTheSequenceAndRoundTrips() throws SQLException {
+        new OrderDao(conn).upsert(order("PO-1", "OPEN", "2017-03-10", 5));
+        QualityDao dao = new QualityDao(conn);
+
+        long expectedFirst = Sequences.next(conn, "seq_quality_check") + 1;
+        QualityCheck first = check("PO-1", "FAIL", 3);
+        first.setNotes("burr on flange");
+        long firstId = dao.insert(first);
+        long secondId = dao.insert(check("PO-1", "PASS", 0));
+
+        assertEquals(expectedFirst, firstId);
+        assertEquals(firstId + 1, secondId);
+
+        List<QualityCheck> found = dao.findByOrder("PO-1");
+        assertEquals(2, found.size());
+        QualityCheck c = found.get(0);
+        assertEquals(firstId, c.getCheckId());
+        assertEquals("PO-1", c.getOrderId());
+        assertEquals("QA-7", c.getInspectorId());
+        assertEquals("VISUAL", c.getCheckType());
+        assertEquals("FAIL", c.getResult());
+        assertEquals(3, c.getDefectsFound());
+        assertEquals("burr on flange", c.getNotes());
+        assertNotNull(c.getCheckedAt());
+        assertEquals(secondId, found.get(1).getCheckId());
+        assertNull(found.get(1).getNotes());
+        assertTrue(dao.findByOrder("PO-2").isEmpty());
+    }
+
+    @Test
+    public void qualityCountsArePerOrderAndOrderedById() throws SQLException {
+        OrderDao orders = new OrderDao(conn);
+        orders.upsert(order("PO-2", "OPEN", "2017-03-10", 5));
+        orders.upsert(order("PO-1", "OPEN", "2017-03-10", 5));
+        orders.upsert(order("PO-3", "OPEN", "2017-03-10", 5));
+        QualityDao dao = new QualityDao(conn);
+        dao.insert(check("PO-2", "PASS", 0));
+        dao.insert(check("PO-1", "PASS", 0));
+        dao.insert(check("PO-1", "FAIL", 2));
+        dao.insert(check("PO-1", "PASS", 0));
+
+        QualityDao.Counts one = dao.countsFor("PO-1");
+        assertEquals(2, one.getPassed());
+        assertEquals(1, one.getFailed());
+        assertEquals(3, one.getTotal());
+        assertEquals(0, dao.countsFor("PO-3").getTotal());
+
+        Map<String, QualityDao.Counts> all = dao.countsByOrder();
+        assertEquals(2, all.size());
+        List<String> keys = new ArrayList<>(all.keySet());
+        assertEquals("PO-1", keys.get(0));
+        assertEquals("PO-2", keys.get(1));
+        assertEquals(1, all.get("PO-2").getPassed());
+        assertEquals(0, all.get("PO-2").getFailed());
+    }
+
+    @Test(expected = SQLException.class)
+    public void qualityCheckForUnknownOrderViolatesTheForeignKey() throws SQLException {
+        new QualityDao(conn).insert(check("PO-MISSING", "PASS", 0));
     }
 
     // ---- Sequences ----
