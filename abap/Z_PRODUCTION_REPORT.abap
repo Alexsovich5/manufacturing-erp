@@ -1,18 +1,22 @@
 *----------------------------------------------------------------------*
 * Program: Z_PRODUCTION_REPORT
 * Description: Custom production reporting for manufacturing KPIs
+*
+* Reference source only: this report has never been executed and its
+* syntax has not been checked on an SAP system. Its logic is ported to
+* src/main/java/com/example/erp/report/ProductionReport.java, which is
+* covered by ProductionReportTest.
 *----------------------------------------------------------------------*
 
 REPORT Z_PRODUCTION_REPORT.
 
-TABLES: AUFK, AFKO, AFVC.
+TABLES: AUFK, AFKO.
 
 DATA: BEGIN OF gt_production OCCURS 0,
         aufnr TYPE aufnr,          " Production Order
         matnr TYPE matnr,          " Material Number
         gamng TYPE gamng,          " Order Quantity
         igmng TYPE igmng,          " Confirmed Yield
-        status TYPE j_status,      " System Status
         gstrp TYPE co_gstrp,       " Scheduled Start
         gltrp TYPE co_gltrp,       " Scheduled Finish
       END OF gt_production.
@@ -28,8 +32,9 @@ SELECTION-SCREEN END OF BLOCK b1.
 
 START-OF-SELECTION.
 
-  SELECT aufnr matnr gamng igmng gstrp gltrp
-    INTO TABLE gt_production
+  SELECT aufk~aufnr afko~plnbez AS matnr afko~gamng afko~igmng
+         afko~gstrp afko~gltrp
+    INTO CORRESPONDING FIELDS OF TABLE gt_production
     FROM aufk
     INNER JOIN afko ON aufk~aufnr = afko~aufnr
     WHERE aufk~werks IN s_plant
