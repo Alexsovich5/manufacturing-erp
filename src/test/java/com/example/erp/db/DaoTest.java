@@ -27,6 +27,7 @@ import com.example.erp.model.Machine;
 import com.example.erp.model.Material;
 import com.example.erp.model.ProductionOrder;
 import com.example.erp.model.Routing;
+import com.example.erp.model.ScheduleEntry;
 
 public class DaoTest {
 
@@ -392,6 +393,111 @@ public class DaoTest {
         MaterialDao dao = new MaterialDao(conn);
         dao.insert(material("RM-STEEL", 500, 0, 100));
         dao.insertMovement(new InventoryMovement("RM-STEEL", "SCRAP", 1, null));
+    }
+
+    // ---- ScheduleDao ----
+
+    private static Date at(String yyyyMmDdHhMm) {
+        try {
+            return new SimpleDateFormat("yyyy-MM-dd HH:mm").parse(yyyyMmDdHhMm);
+        } catch (ParseException e) {
+            throw new IllegalArgumentException(e);
+        }
+    }
+
+    private static ScheduleEntry entry(String orderId, String machineId, String start, String end) {
+        ScheduleEntry e = new ScheduleEntry();
+        e.setOrderId(orderId);
+        e.setMachineId(machineId);
+        e.setStartTime(at(start));
+        e.setEndTime(at(end));
+        e.setStatus("SCHEDULED");
+        return e;
+    }
+
+    private void seedOrdersAndMachines() throws SQLException {
+        OrderDao orders = new OrderDao(conn);
+        orders.upsert(order("PO-1", "OPEN", "2017-03-10", 5));
+        orders.upsert(order("PO-2", "OPEN", "2017-03-10", 5));
+        orders.upsert(order("PO-3", "OPEN", "2017-03-10", 5));
+        MachineDao machines = new MachineDao(conn);
+        for (String id : new String[] {"CNC-01", "CNC-02"}) {
+            Machine m = new Machine();
+            m.setMachineId(id);
+            m.setType("CNC");
+            m.setCapacityPerHour(40);
+            m.setStatus("OPERATIONAL");
+            machines.insert(m);
+        }
+    }
+
+    @Test
+    public void scheduleInsertBatchAssignsConsecutiveSequenceIds() throws SQLException {
+        seedOrdersAndMachines();
+        ScheduleDao dao = new ScheduleDao(conn);
+        List<ScheduleEntry> batch = new ArrayList<>();
+        batch.add(entry("PO-1", "CNC-01", "2017-03-01 08:00", "2017-03-01 10:00"));
+        batch.add(entry("PO-2", "CNC-02", "2017-03-01 08:00", "2017-03-01 09:30"));
+
+        long expectedFirst = Sequences.next(conn, "seq_schedule") + 1;
+        List<Long> ids = dao.insertBatch(batch);
+
+        assertEquals(2, ids.size());
+        assertEquals(expectedFirst, ids.get(0).longValue());
+        assertEquals(expectedFirst + 1, ids.get(1).longValue());
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT order_id, machine_id, start_time, end_time, status FROM production_schedule "
+                + "WHERE schedule_id = ?")) {
+            ps.setLong(1, ids.get(1));
+            try (ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                assertEquals("PO-2", rs.getString(1));
+                assertEquals("CNC-02", rs.getString(2));
+                assertEquals(at("2017-03-01 08:00").getTime(), rs.getTimestamp(3).getTime());
+                assertEquals(at("2017-03-01 09:30").getTime(), rs.getTimestamp(4).getTime());
+                assertEquals("SCHEDULED", rs.getString(5));
+            }
+        }
+        assertEquals(2, countRows("SELECT COUNT(*) FROM production_schedule", null));
+    }
+
+    @Test
+    public void scheduleInsertBatchOfNothingWritesNothing() throws SQLException {
+        assertTrue(new ScheduleDao(conn).insertBatch(new ArrayList<ScheduleEntry>()).isEmpty());
+        assertEquals(0, countRows("SELECT COUNT(*) FROM production_schedule", null));
+    }
+
+    @Test
+    public void hoursByMachineSumsDurationsClippedToTheWindow() throws SQLException {
+        seedOrdersAndMachines();
+        ScheduleDao dao = new ScheduleDao(conn);
+        List<ScheduleEntry> batch = new ArrayList<>();
+        batch.add(entry("PO-1", "CNC-01", "2017-03-01 08:00", "2017-03-01 10:00"));
+        batch.add(entry("PO-2", "CNC-01", "2017-03-01 10:00", "2017-03-01 11:30"));
+        // Starts before the window: only 06:00-07:15 inside it counts.
+        batch.add(entry("PO-3", "CNC-02", "2017-02-28 22:00", "2017-03-01 07:15"));
+        dao.insertBatch(batch);
+
+        Map<String, BigDecimal> hours = dao.hoursByMachine(at("2017-03-01 06:00"), at("2017-03-02 00:00"));
+
+        assertEquals(2, hours.size());
+        assertEquals(0, new BigDecimal("3.50").compareTo(hours.get("CNC-01")));
+        assertEquals(0, new BigDecimal("1.25").compareTo(hours.get("CNC-02")));
+        assertTrue(dao.hoursByMachine(at("2017-04-01 00:00"), at("2017-04-02 00:00")).isEmpty());
+    }
+
+    @Test
+    public void latestEndByMachineReportsWhenEachMachineIsFree() throws SQLException {
+        seedOrdersAndMachines();
+        ScheduleDao dao = new ScheduleDao(conn);
+        List<ScheduleEntry> batch = new ArrayList<>();
+        batch.add(entry("PO-1", "CNC-01", "2017-03-01 08:00", "2017-03-01 10:00"));
+        batch.add(entry("PO-2", "CNC-01", "2017-03-01 10:00", "2017-03-01 11:30"));
+        dao.insertBatch(batch);
+
+        Map<String, Date> latest = dao.latestEndByMachine();
+        assertEquals(1, latest.size());
+        assertEquals(at("2017-03-01 11:30").getTime(), latest.get("CNC-01").getTime());
     }
 
     // ---- Sequences ----

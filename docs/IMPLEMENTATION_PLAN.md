@@ -271,10 +271,12 @@ and list materials at or below their reorder level.
   `InventoryManager` and the DAOs never commit); returns `ScheduleResult`. Keeps the
   original logging.
 - create `src/main/java/com/example/erp/db/ScheduleDao.java` (`insertBatch` with IDs
-  taken from `seq_schedule` before the batch, `hoursByMachine`).
+  taken from `seq_schedule` before the batch, `hoursByMachine`, `latestEndByMachine` —
+  the scheduler sets each machine's `nextAvailable` to the end of its latest existing
+  schedule row so a re-run queues new work behind earlier runs).
 - create `src/main/java/com/example/erp/schedule/ScheduleResult.java`.
 - modify `src/test/java/com/example/erp/db/DaoTest.java` — `ScheduleDao.insertBatch`
-  assigns sequence IDs; `hoursByMachine` sums durations.
+  assigns sequence IDs; `hoursByMachine` sums durations; `latestEndByMachine`.
 - create `src/test/java/com/example/erp/schedule/ProductionSchedulerTest.java`.
 
 **Tests first:** seeded H2 DB → schedule rows persisted with sequence ids, orders become
