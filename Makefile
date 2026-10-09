@@ -1,12 +1,15 @@
 COMPOSE ?= docker compose
 MVN_ARGS ?=
 
-.PHONY: test build shell clean smoke
+.PHONY: test build jar shell clean smoke
 
 test:
 	$(COMPOSE) run --rm app mvn -B $(MVN_ARGS) verify
 
 build:
+	$(COMPOSE) run --rm app mvn -B $(MVN_ARGS) -DskipTests package
+
+jar:
 	$(COMPOSE) run --rm app mvn -B $(MVN_ARGS) -DskipTests package
 
 shell:

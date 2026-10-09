@@ -444,7 +444,8 @@ pass rates as text or CSV.
   `seed` applies classpath `/sql/sample_data.sql`; each command opens one connection,
   commits on success and rolls back on failure; exit codes 0/1/2;
   `run(String[] args, PrintStream out, PrintStream err)` for testability.
-- create `sql/sample_data.sql` — machines (CNC ×2, PRESS ×1, one in MAINTENANCE),
+- create `sql/sample_data.sql` — machines (CNC ×2 and PRESS ×1 operational, plus a
+  second PRESS in MAINTENANCE),
   routings and BOM for the fixture products, stock with one material below reorder.
   Packaged on the classpath by the T2 `<resource>` entry.
 - create `src/test/java/com/example/erp/cli/MainTest.java`.
