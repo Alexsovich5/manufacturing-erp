@@ -1,8 +1,9 @@
-package com.example.erp;
+package com.example.erp.model;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 
+import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
@@ -65,6 +66,45 @@ public class ModelTest {
         assertEquals(start, entry.getStartTime());
         assertEquals(end, entry.getEndTime());
         assertEquals("SCHEDULED", entry.getStatus());
+    }
+
+    @Test
+    public void productionOrderCarriesPlantConfirmedQuantityStatusAndSource() {
+        ProductionOrder order = new ProductionOrder();
+        order.setPlant("1000");
+        order.setConfirmedQty(7);
+        order.setStatus("IN_PROGRESS");
+        order.setSource("SAP");
+
+        assertEquals("1000", order.getPlant());
+        assertEquals(7, order.getConfirmedQty());
+        assertEquals("IN_PROGRESS", order.getStatus());
+        assertEquals("SAP", order.getSource());
+    }
+
+    @Test
+    public void newProductionOrderDefaultsToOpenLocalWithPriorityFive() {
+        ProductionOrder order = new ProductionOrder();
+        assertEquals("OPEN", order.getStatus());
+        assertEquals("LOCAL", order.getSource());
+        assertEquals(5, order.getPriority());
+        assertEquals(0, order.getConfirmedQty());
+    }
+
+    @Test
+    public void routingRoundTripsAllFields() {
+        Routing routing = new Routing("FG-100", "CNC", new BigDecimal("1.50"));
+        assertEquals("FG-100", routing.getProductId());
+        assertEquals("CNC", routing.getMachineType());
+        assertEquals(new BigDecimal("1.50"), routing.getMinutesPerUnit());
+    }
+
+    @Test
+    public void bomLineRoundTripsAllFields() {
+        BomLine line = new BomLine("FG-100", "RM-STEEL", new BigDecimal("2.250"));
+        assertEquals("FG-100", line.getProductId());
+        assertEquals("RM-STEEL", line.getMaterialId());
+        assertEquals(new BigDecimal("2.250"), line.getQtyPerUnit());
     }
 
     @Test

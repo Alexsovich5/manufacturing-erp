@@ -1,4 +1,4 @@
-package com.example.erp;
+package com.example.erp.model;
 
 import java.util.Date;
 

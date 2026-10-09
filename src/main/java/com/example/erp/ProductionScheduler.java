@@ -12,6 +12,10 @@ import java.util.*;
 import java.util.Date;
 import java.util.logging.Logger;
 
+import com.example.erp.model.Machine;
+import com.example.erp.model.ProductionOrder;
+import com.example.erp.model.ScheduleEntry;
+
 public class ProductionScheduler {
 
     private static final Logger logger = Logger.getLogger(ProductionScheduler.class.getName());

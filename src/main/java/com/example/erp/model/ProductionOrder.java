@@ -1,17 +1,23 @@
-package com.example.erp;
+package com.example.erp.model;
 
 import java.util.Date;
 
 /**
- * An open production order: what to make, how many, by when and on which machine type.
+ * A production order: what to make, how many, by when and on which machine type.
+ * New orders default to status OPEN, source LOCAL and priority 5, matching the
+ * column defaults of {@code production_orders}.
  */
 public class ProductionOrder {
 
     private String orderId;
     private String productId;
+    private String plant;
     private int quantity;
-    private int priority;
+    private int confirmedQty;
+    private int priority = 5;
+    private String status = "OPEN";
     private Date dueDate;
+    private String source = "LOCAL";
     private String requiredMachineType;
 
     public String getOrderId() {
@@ -30,12 +36,28 @@ public class ProductionOrder {
         this.productId = productId;
     }
 
+    public String getPlant() {
+        return plant;
+    }
+
+    public void setPlant(String plant) {
+        this.plant = plant;
+    }
+
     public int getQuantity() {
         return quantity;
     }
 
     public void setQuantity(int quantity) {
         this.quantity = quantity;
+    }
+
+    public int getConfirmedQty() {
+        return confirmedQty;
+    }
+
+    public void setConfirmedQty(int confirmedQty) {
+        this.confirmedQty = confirmedQty;
     }
 
     public int getPriority() {
@@ -46,6 +68,14 @@ public class ProductionOrder {
         this.priority = priority;
     }
 
+    public String getStatus() {
+        return status;
+    }
+
+    public void setStatus(String status) {
+        this.status = status;
+    }
+
     public Date getDueDate() {
         return dueDate;
     }
@@ -54,6 +84,15 @@ public class ProductionOrder {
         this.dueDate = dueDate;
     }
 
+    public String getSource() {
+        return source;
+    }
+
+    public void setSource(String source) {
+        this.source = source;
+    }
+
+    /** Machine type from the product routing; not stored on the order row. */
     public String getRequiredMachineType() {
         return requiredMachineType;
     }
