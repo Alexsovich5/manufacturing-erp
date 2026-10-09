@@ -34,7 +34,9 @@ This commit also adds `docs/SPEC.md` and `docs/IMPLEMENTATION_PLAN.md`.
   `RUN echo "878b8b93a8f9685aefba5c21a17b46eb141b1122  /tmp/maven.tgz" | sha1sum -c - && tar -xzf /tmp/maven.tgz -C /opt && ln -s /opt/apache-maven-3.5.0 /opt/maven && rm /tmp/maven.tgz`;
   `ENV MAVEN_HOME=/opt/maven PATH=/opt/maven/bin:$PATH`; `WORKDIR /src`.
 - create `docker-compose.yml` — service `app`: `build: docker/app`, volume `.:/src`,
-  named volume `m2:/root/.m2`, `working_dir: /src`.
+  named volume `m2:/root/.m2`, `working_dir: /src`, `image: manufacturing-erp:app`; the
+  default network is pinned to subnet `172.43.0.0/24` so the stack does not collide with
+  other compose projects on a shared Docker host.
 - create `Makefile` — targets `test`, `build` (`mvn -B -DskipTests package`), `shell`,
   `clean`, `smoke` (dependency resolution check, below); variables `COMPOSE`, `MVN_ARGS`.
 - create `.gitignore` (`target/`, `*.iml`, `.idea/`, `data/`, `dependency-reduced-pom.xml`).

@@ -1,0 +1,19 @@
+version: "3"
+
+services:
+  app:
+    build: docker/app
+    image: manufacturing-erp:app
+    working_dir: /src
+    volumes:
+      - .:/src
+      - m2:/root/.m2
+
+volumes:
+  m2:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.43.0.0/24
