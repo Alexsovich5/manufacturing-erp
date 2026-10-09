@@ -22,7 +22,9 @@ import org.junit.Before;
 import org.junit.Test;
 
 import com.example.erp.model.BomLine;
+import com.example.erp.model.InventoryMovement;
 import com.example.erp.model.Machine;
+import com.example.erp.model.Material;
 import com.example.erp.model.ProductionOrder;
 import com.example.erp.model.Routing;
 
@@ -273,6 +275,123 @@ public class DaoTest {
     @Test(expected = SQLException.class)
     public void bomLineForUnknownMaterialIsRejected() throws SQLException {
         new BomDao(conn).insert(new BomLine("FG-100", "RM-MISSING", BigDecimal.ONE));
+    }
+
+    // ---- MaterialDao ----
+
+    private static Material material(String id, int onHand, int reserved, int reorderLevel) {
+        Material m = new Material();
+        m.setMaterialId(id);
+        m.setMaterialName(id + " name");
+        m.setQuantityOnHand(onHand);
+        m.setQuantityReserved(reserved);
+        m.setReorderLevel(reorderLevel);
+        m.setUnitOfMeasure("KG");
+        m.setWarehouseLocation("WH-A1");
+        return m;
+    }
+
+    @Test
+    public void materialInsertAndFindRoundTrip() throws SQLException {
+        MaterialDao dao = new MaterialDao(conn);
+        dao.insert(material("RM-STEEL", 500, 20, 100));
+
+        Material found = dao.find("RM-STEEL");
+        assertNotNull(found);
+        assertEquals("RM-STEEL name", found.getMaterialName());
+        assertEquals(500, found.getQuantityOnHand());
+        assertEquals(20, found.getQuantityReserved());
+        assertEquals(480, found.getAvailable());
+        assertEquals(100, found.getReorderLevel());
+        assertEquals("KG", found.getUnitOfMeasure());
+        assertEquals("WH-A1", found.getWarehouseLocation());
+        assertNull(dao.find("RM-MISSING"));
+        assertNull(dao.findForUpdate("RM-MISSING"));
+        assertEquals(480, dao.findForUpdate("RM-STEEL").getAvailable());
+    }
+
+    @Test
+    public void materialStockUpdateAndFindAll() throws SQLException {
+        MaterialDao dao = new MaterialDao(conn);
+        dao.insert(material("RM-STEEL", 500, 0, 100));
+        dao.insert(material("RM-BOLT", 50, 0, 100));
+
+        assertEquals(1, dao.updateStock("RM-STEEL", 450, 30));
+        assertEquals(0, dao.updateStock("RM-MISSING", 1, 0));
+
+        Material steel = dao.find("RM-STEEL");
+        assertEquals(450, steel.getQuantityOnHand());
+        assertEquals(30, steel.getQuantityReserved());
+
+        List<Material> all = dao.findAll();
+        assertEquals(2, all.size());
+        assertEquals("RM-BOLT", all.get(0).getMaterialId());
+        assertEquals("RM-STEEL", all.get(1).getMaterialId());
+    }
+
+    @Test
+    public void materialBelowReorderLevelComparesAvailableStock() throws SQLException {
+        MaterialDao dao = new MaterialDao(conn);
+        dao.insert(material("RM-A", 200, 0, 100));
+        dao.insert(material("RM-B", 200, 100, 100));
+        dao.insert(material("RM-C", 200, 150, 100));
+        dao.insert(material("RM-D", 99, 0, 100));
+
+        List<Material> below = dao.belowReorderLevel();
+        assertEquals(3, below.size());
+        assertEquals("RM-B", below.get(0).getMaterialId());
+        assertEquals("RM-C", below.get(1).getMaterialId());
+        assertEquals("RM-D", below.get(2).getMaterialId());
+    }
+
+    @Test
+    public void movementIdsComeFromTheSequenceAndRoundTrip() throws SQLException {
+        MaterialDao dao = new MaterialDao(conn);
+        dao.insert(material("RM-STEEL", 500, 0, 100));
+
+        long expectedFirst = Sequences.next(conn, "seq_movement") + 1;
+        long first = dao.insertMovement(new InventoryMovement("RM-STEEL", "RECEIPT", 40, null));
+        long second = dao.insertMovement(new InventoryMovement("RM-STEEL", "RESERVE", 15, "PO-1"));
+
+        assertEquals(expectedFirst, first);
+        assertEquals(first + 1, second);
+
+        List<InventoryMovement> moves = dao.findMovements("RM-STEEL");
+        assertEquals(2, moves.size());
+        assertEquals(first, moves.get(0).getMovementId());
+        assertEquals("RECEIPT", moves.get(0).getMovementType());
+        assertEquals(40, moves.get(0).getQuantity());
+        assertNull(moves.get(0).getOrderId());
+        assertNotNull(moves.get(0).getCreatedAt());
+        assertEquals(second, moves.get(1).getMovementId());
+        assertEquals("RESERVE", moves.get(1).getMovementType());
+        assertEquals("PO-1", moves.get(1).getOrderId());
+    }
+
+    @Test
+    public void reservedForOrderNetsReservationsReleasesAndIssues() throws SQLException {
+        MaterialDao dao = new MaterialDao(conn);
+        dao.insert(material("RM-STEEL", 500, 0, 100));
+        dao.insertMovement(new InventoryMovement("RM-STEEL", "RESERVE", 100, "PO-1"));
+        dao.insertMovement(new InventoryMovement("RM-STEEL", "RELEASE", 30, "PO-1"));
+        dao.insertMovement(new InventoryMovement("RM-STEEL", "ISSUE", 20, "PO-1"));
+        dao.insertMovement(new InventoryMovement("RM-STEEL", "RESERVE", 7, "PO-2"));
+
+        assertEquals(50, dao.reservedFor("RM-STEEL", "PO-1"));
+        assertEquals(7, dao.reservedFor("RM-STEEL", "PO-2"));
+        assertEquals(0, dao.reservedFor("RM-STEEL", "PO-3"));
+
+        // An issue larger than the outstanding reservation does not carry a deficit forward.
+        dao.insertMovement(new InventoryMovement("RM-STEEL", "ISSUE", 80, "PO-1"));
+        dao.insertMovement(new InventoryMovement("RM-STEEL", "RESERVE", 10, "PO-1"));
+        assertEquals(10, dao.reservedFor("RM-STEEL", "PO-1"));
+    }
+
+    @Test(expected = SQLException.class)
+    public void movementTypeIsConstrained() throws SQLException {
+        MaterialDao dao = new MaterialDao(conn);
+        dao.insert(material("RM-STEEL", 500, 0, 100));
+        dao.insertMovement(new InventoryMovement("RM-STEEL", "SCRAP", 1, null));
     }
 
     // ---- Sequences ----
