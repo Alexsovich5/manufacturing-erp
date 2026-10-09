@@ -1,7 +1,11 @@
 COMPOSE ?= docker compose
 MVN_ARGS ?=
+ERP = $(COMPOSE) run --rm app java -jar target/manufacturing-erp.jar
+PLANT ?= 1000
+FROM ?= 2017-03-01
+TO ?= 2017-03-31
 
-.PHONY: test build jar shell clean smoke
+.PHONY: test build jar shell clean smoke demo down
 
 test:
 	$(COMPOSE) run --rm app mvn -B $(MVN_ARGS) verify
@@ -20,3 +24,15 @@ clean:
 
 smoke:
 	$(COMPOSE) run --rm app mvn -B $(MVN_ARGS) org.apache.maven.plugins:maven-dependency-plugin:3.0.1:get -Dartifact=com.h2database:h2:1.4.195
+
+demo: jar
+	$(ERP) init-db --reset
+	$(ERP) seed
+	$(ERP) import-sap --plant $(PLANT) --from $(FROM) --to $(TO)
+	$(ERP) schedule --from $(FROM) --to $(TO)
+	$(ERP) quality record --order 000001000102 --type VISUAL --result PASS --inspector QC-01
+	$(ERP) report --plant $(PLANT) --from $(FROM) --to $(TO)
+	$(ERP) kpi --from $(FROM) --to $(TO)
+
+down:
+	$(COMPOSE) down
