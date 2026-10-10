@@ -286,6 +286,9 @@ public class MainTest {
         assertEquals(err, 0, run("quality", "report"));
         assertTrue(out, out.contains("000001000102"));
         assertTrue(out, out.contains("50.00"));
+        // 000001000105 is COMPLETED (TECO) in the fixtures but was never inspected.
+        assertTrue(out, out.contains("Completed orders without checks: 1"));
+        assertTrue(out, out.contains("  000001000105"));
     }
 
     @Test

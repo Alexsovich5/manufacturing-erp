@@ -22,14 +22,16 @@ Personal project built on the 2017-era stack (Java 8, Maven 3.5, H2 in Oracle mo
   placed on the earliest-free operational machine of the routed type, sized from the
   routing, checked and reserved against the bill of materials, and committed in one
   transaction; unplaceable orders are returned with `NO_MACHINE`, `NO_ROUTING` or
-  `INSUFFICIENT_MATERIAL` — `SchedulePlanner.java`, `ProductionScheduler.java`; tested in
+  `INSUFFICIENT_MATERIAL` (also when a material need exceeds the `int` range), and negative
+  order or BOM quantities fail the command — `SchedulePlanner.java`, `ProductionScheduler.java`; tested in
   `SchedulePlannerTest.java` and `ProductionSchedulerTest.java`.
 - Inventory manager: receive, issue, reserve and release stock, each writing a ledger row;
-  available stock is on-hand minus reserved; negative stock is rejected; materials at or
-  below reorder level are listed — `InventoryManager.java`; tested in
+  available stock is on-hand minus reserved; negative stock and on-hand overflow are rejected;
+  materials at or below reorder level are listed — `InventoryManager.java`; tested in
   `InventoryManagerTest.java` and `DaoTest.java`.
 - Quality control: record PASS/FAIL inspections with defect counts, pass rate per order and
-  overall, and a compliance report of orders below `quality.check.threshold` —
+  overall, and a compliance report of orders below `quality.check.threshold` plus completed
+  orders that were never inspected (these make the report non-compliant) —
   `QualityControl.java`, `ComplianceReport.java`; tested in `QualityControlTest.java`.
 - SAP production-order import from AUFK/AFKO-shaped CSV fixtures behind the
   `SapOrderSource` interface, with SAP status mapping and an UPDATE-then-INSERT upsert; a
@@ -42,7 +44,8 @@ Personal project built on the 2017-era stack (Java 8, Maven 3.5, H2 in Oracle mo
   `ProductionReport.java`; tested in `ProductionReportTest.java` against the golden file
   `expected_plant1000.txt`.
 - KPI summary as text or CSV: orders by status, scheduled machine hours, materials below
-  reorder level, overall pass rate and non-compliant orders — `KpiService.java`,
+  reorder level, overall pass rate (`n/a` when no checks exist), non-compliant orders and
+  completed orders without checks — `KpiService.java`,
   `KpiSnapshot.java`; tested in `KpiServiceTest.java`.
 - Command-line interface in a single shaded jar with the commands `init-db`, `seed`,
   `import-sap`, `schedule`, `inventory`, `quality`, `report` and `kpi` — `Main.java`,
@@ -78,6 +81,15 @@ Personal project built on the 2017-era stack (Java 8, Maven 3.5, H2 in Oracle mo
   no host port and is reachable only from the compose network.
 - An SAP re-import that changes the quantity of an already scheduled order does not resize
   its schedule entry or reservations.
+- A product with a routing but no bill-of-materials lines is scheduled without any material
+  check or reservation; the scheduler cannot tell a missing BOM from a product that needs no
+  materials.
+- `init-db` and `init-db --reset` run DDL, which Oracle and H2 commit implicitly, so a failure
+  part-way through a reset is not rolled back and the dropped data is gone. `make demo` resets
+  the `erp` database on every run.
+- Anyone who can reach the H2 TCP server can run arbitrary SQL, including H2's
+  `CREATE ALIAS` (Java code in the database container); that is why it stays on the compose
+  network.
 
 ## Built with
 

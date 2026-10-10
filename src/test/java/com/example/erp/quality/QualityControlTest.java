@@ -205,7 +205,23 @@ public class QualityControlTest {
         assertEquals(0, report.getOrdersChecked());
         assertTrue(report.getNonCompliant().isEmpty());
         assertNull(report.getOverallPassRate());
+        assertTrue(report.getCompletedWithoutChecks().isEmpty());
         assertTrue(report.isCompliant());
+    }
+
+    @Test
+    public void completedOrderWithoutChecksMakesReportNonCompliant() throws SQLException {
+        OrderDao orders = new OrderDao(conn);
+        orders.updateStatus("PO-B", "COMPLETED");
+        orders.updateStatus("PO-C", "COMPLETED");
+        orders.updateStatus("PO-D", "IN_PROGRESS");
+        record("PO-C", 5, 0);
+
+        ComplianceReport report = qc.complianceReport();
+
+        assertTrue(report.getNonCompliant().isEmpty());
+        assertEquals(Collections.singletonList("PO-B"), report.getCompletedWithoutChecks());
+        assertTrue(!report.isCompliant());
     }
 
     @Test(expected = IllegalArgumentException.class)

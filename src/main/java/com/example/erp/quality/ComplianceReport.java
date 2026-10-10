@@ -7,7 +7,9 @@ import java.util.List;
 
 /**
  * Result of a compliance check: the orders whose pass rate is below the threshold, the
- * number of orders that have any checks, and the pass rate over all checks.
+ * completed orders that were never inspected, the number of orders that have any checks,
+ * and the pass rate over all checks. A completed order without checks is not compliant:
+ * missing inspections are reported, never counted as passed.
  */
 public final class ComplianceReport {
 
@@ -46,13 +48,15 @@ public final class ComplianceReport {
     private final int ordersChecked;
     private final BigDecimal overallPassRate;
     private final List<OrderQuality> nonCompliant;
+    private final List<String> completedWithoutChecks;
 
     public ComplianceReport(BigDecimal threshold, int ordersChecked, BigDecimal overallPassRate,
-            List<OrderQuality> nonCompliant) {
+            List<OrderQuality> nonCompliant, List<String> completedWithoutChecks) {
         this.threshold = threshold;
         this.ordersChecked = ordersChecked;
         this.overallPassRate = overallPassRate;
         this.nonCompliant = Collections.unmodifiableList(new ArrayList<>(nonCompliant));
+        this.completedWithoutChecks = Collections.unmodifiableList(new ArrayList<>(completedWithoutChecks));
     }
 
     public BigDecimal getThreshold() {
@@ -74,7 +78,13 @@ public final class ComplianceReport {
         return nonCompliant;
     }
 
+    /** COMPLETED orders that have no quality check, ordered by order id. */
+    public List<String> getCompletedWithoutChecks() {
+        return completedWithoutChecks;
+    }
+
+    /** True only when no order is below the threshold and every completed order was inspected. */
     public boolean isCompliant() {
-        return nonCompliant.isEmpty();
+        return nonCompliant.isEmpty() && completedWithoutChecks.isEmpty();
     }
 }

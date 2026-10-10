@@ -96,5 +96,7 @@ public class EndToEndIT {
         assertTrue(csv, csv.contains("quality,overall_pass_rate,100"));
         assertTrue(csv, csv.contains("quality,orders_inspected,1"));
         assertTrue(csv, csv.contains("quality,non_compliant_orders,0"));
+        // 000001000105 is COMPLETED in SAP but has no inspection.
+        assertTrue(csv, csv.contains("quality,completed_without_checks,1"));
     }
 }

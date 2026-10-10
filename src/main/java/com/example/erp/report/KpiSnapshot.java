@@ -13,7 +13,9 @@ import com.example.erp.model.Material;
 
 /**
  * The values of one KPI summary and their text and CSV renderings. A database without
- * quality checks has a pass rate of 0.00 and zero orders inspected.
+ * quality checks has no pass rate: the text shows {@code n/a} and the CSV value is empty,
+ * so a missing measurement is never shown as a number. Completed orders without any
+ * check are counted separately.
  *
  * <p>The CSV has the fixed header {@link #CSV_HEADER} and one row per value, in the
  * sections {@code orders}, {@code machine_hours}, {@code below_reorder} (value is the
@@ -24,7 +26,6 @@ public final class KpiSnapshot {
     public static final String CSV_HEADER = "section,key,value";
 
     private static final String NL = "\n";
-    private static final BigDecimal ZERO_RATE = BigDecimal.ZERO.setScale(2);
 
     private final Date from;
     private final Date to;
@@ -34,19 +35,22 @@ public final class KpiSnapshot {
     private final BigDecimal overallPassRate;
     private final int ordersInspected;
     private final int nonCompliantOrders;
+    private final int completedWithoutChecks;
     private final BigDecimal threshold;
 
     public KpiSnapshot(Date from, Date to, Map<String, Integer> ordersByStatus,
             Map<String, BigDecimal> machineHours, List<Material> belowReorder,
-            BigDecimal overallPassRate, int ordersInspected, int nonCompliantOrders, BigDecimal threshold) {
+            BigDecimal overallPassRate, int ordersInspected, int nonCompliantOrders,
+            int completedWithoutChecks, BigDecimal threshold) {
         this.from = new Date(from.getTime());
         this.to = new Date(to.getTime());
         this.ordersByStatus = Collections.unmodifiableMap(new LinkedHashMap<>(ordersByStatus));
         this.machineHours = Collections.unmodifiableMap(new LinkedHashMap<>(machineHours));
         this.belowReorder = Collections.unmodifiableList(new ArrayList<>(belowReorder));
-        this.overallPassRate = overallPassRate == null ? ZERO_RATE : overallPassRate;
+        this.overallPassRate = overallPassRate;
         this.ordersInspected = ordersInspected;
         this.nonCompliantOrders = nonCompliantOrders;
+        this.completedWithoutChecks = completedWithoutChecks;
         this.threshold = threshold;
     }
 
@@ -81,7 +85,7 @@ public final class KpiSnapshot {
         return belowReorder;
     }
 
-    /** Passing checks as a percentage of all checks, two decimals; 0.00 without checks. */
+    /** Passing checks as a percentage of all checks, two decimals; {@code null} without checks. */
     public BigDecimal getOverallPassRate() {
         return overallPassRate;
     }
@@ -92,6 +96,11 @@ public final class KpiSnapshot {
 
     public int getNonCompliantOrders() {
         return nonCompliantOrders;
+    }
+
+    /** COMPLETED orders that have no quality check. */
+    public int getCompletedWithoutChecks() {
+        return completedWithoutChecks;
     }
 
     public BigDecimal getThreshold() {
@@ -132,11 +141,14 @@ public final class KpiSnapshot {
         out.append(NL);
 
         out.append("Quality").append(NL);
-        out.append("  Overall pass rate: ").append(overallPassRate.toPlainString()).append(" %").append(NL);
+        out.append("  Overall pass rate: ")
+                .append(overallPassRate == null ? "n/a (no checks recorded)" : overallPassRate.toPlainString() + " %")
+                .append(NL);
         out.append("  Orders inspected: ").append(ordersInspected).append(NL);
         out.append("  Non-compliant orders: ").append(nonCompliantOrders)
                 .append(" (threshold ").append(threshold.stripTrailingZeros().toPlainString()).append(" %)")
                 .append(NL);
+        out.append("  Completed orders without checks: ").append(completedWithoutChecks).append(NL);
         return out.toString();
     }
 
@@ -153,9 +165,10 @@ public final class KpiSnapshot {
         for (Material m : belowReorder) {
             row(out, "below_reorder", m.getMaterialId(), String.valueOf(m.getAvailable()));
         }
-        row(out, "quality", "overall_pass_rate", overallPassRate.toPlainString());
+        row(out, "quality", "overall_pass_rate", overallPassRate == null ? "" : overallPassRate.toPlainString());
         row(out, "quality", "orders_inspected", String.valueOf(ordersInspected));
         row(out, "quality", "non_compliant_orders", String.valueOf(nonCompliantOrders));
+        row(out, "quality", "completed_without_checks", String.valueOf(completedWithoutChecks));
         return out.toString();
     }
 

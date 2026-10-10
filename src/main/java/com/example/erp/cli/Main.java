@@ -418,6 +418,10 @@ public class Main {
             out.println(String.format("  %-14s passed %3d, failed %3d, pass rate %s %%", q.getOrderId(),
                     q.getPassed(), q.getFailed(), q.getPassRate().toPlainString()));
         }
+        out.println("Completed orders without checks: " + r.getCompletedWithoutChecks().size());
+        for (String orderId : r.getCompletedWithoutChecks()) {
+            out.println("  " + orderId);
+        }
     }
 
     /** Options for a date range, with {@code --plant} when the command selects SAP orders. */

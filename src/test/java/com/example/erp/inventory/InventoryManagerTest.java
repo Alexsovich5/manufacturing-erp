@@ -1,7 +1,9 @@
 package com.example.erp.inventory;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.sql.Connection;
@@ -111,6 +113,19 @@ public class InventoryManagerTest {
         assertEquals("RECEIPT", moves.get(0).getMovementType());
         assertEquals(40, moves.get(0).getQuantity());
         assertNull(moves.get(0).getOrderId());
+    }
+
+    @Test
+    public void receiveBeyondIntRangeIsRejectedAndWritesNothing() throws SQLException {
+        try {
+            inventory.receive("RM-STEEL", Integer.MAX_VALUE);
+            fail("expected an on-hand overflow to be rejected");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("RM-STEEL"));
+            assertFalse(expected.getMessage(), expected.getMessage().matches("(?s).*-\\d.*"));
+        }
+        assertEquals(500, stock("RM-STEEL").getQuantityOnHand());
+        assertEquals(0, movementCount());
     }
 
     @Test

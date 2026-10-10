@@ -24,7 +24,9 @@ import com.example.erp.model.Routing;
  * free earliest (ties broken by machine id), starting no earlier than the horizon start.
  * Run time is {@code ceil(quantity * minutes_per_unit)} minutes. Every bill-of-materials
  * line needs {@code ceil(quantity * qty_per_unit)} units; if any line exceeds the remaining
- * stock the order is skipped and no stock is consumed.
+ * stock (or the range of an {@code int}) the order is skipped and no stock is consumed. A
+ * negative order quantity or quantity per unit is rejected with an
+ * {@link IllegalArgumentException} instead of being planned.
  *
  * <p>The inputs are not modified: machine availability and stock are tracked in working
  * copies for the duration of one call.
@@ -64,6 +66,10 @@ public class SchedulePlanner {
 
         List<PlannedEntry> result = new ArrayList<PlannedEntry>();
         for (ProductionOrder order : sorted) {
+            if (order.getQuantity() < 0) {
+                throw new IllegalArgumentException("Order " + order.getOrderId()
+                        + " has a negative quantity: " + order.getQuantity());
+            }
             Routing routing = routings.get(order.getProductId());
             if (routing == null) {
                 result.add(PlannedEntry.skipped(order.getOrderId(), SkipReason.NO_ROUTING));
@@ -77,7 +83,7 @@ public class SchedulePlanner {
             }
 
             Map<String, Integer> needs = materialNeeds(order, bom.get(order.getProductId()));
-            if (!covered(needs, stock)) {
+            if (needs == null || !covered(needs, stock)) {
                 result.add(PlannedEntry.skipped(order.getOrderId(),
                         SkipReason.INSUFFICIENT_MATERIAL));
                 continue;
@@ -119,16 +125,32 @@ public class SchedulePlanner {
         return best;
     }
 
+    /**
+     * Material quantities the order consumes, or {@code null} when a quantity does not fit
+     * in an {@code int}: no stock level can cover it.
+     *
+     * @throws IllegalArgumentException for a negative quantity per unit
+     */
     private static Map<String, Integer> materialNeeds(ProductionOrder order, List<BomLine> lines) {
-        Map<String, Integer> needs = new LinkedHashMap<String, Integer>();
-        if (lines == null) {
-            return needs;
+        Map<String, Long> totals = new LinkedHashMap<String, Long>();
+        if (lines != null) {
+            BigDecimal qty = BigDecimal.valueOf(order.getQuantity());
+            for (BomLine line : lines) {
+                if (line.getQtyPerUnit().signum() < 0) {
+                    throw new IllegalArgumentException("Bill of materials of " + line.getProductId()
+                            + " has a negative quantity per unit for " + line.getMaterialId());
+                }
+                long need = ceilToLong(line.getQtyPerUnit().multiply(qty));
+                Long previous = totals.get(line.getMaterialId());
+                totals.put(line.getMaterialId(), previous == null ? need : previous + need);
+            }
         }
-        BigDecimal qty = BigDecimal.valueOf(order.getQuantity());
-        for (BomLine line : lines) {
-            int need = (int) ceilToLong(line.getQtyPerUnit().multiply(qty));
-            Integer previous = needs.get(line.getMaterialId());
-            needs.put(line.getMaterialId(), previous == null ? need : previous + need);
+        Map<String, Integer> needs = new LinkedHashMap<String, Integer>();
+        for (Map.Entry<String, Long> total : totals.entrySet()) {
+            if (total.getValue() > Integer.MAX_VALUE) {
+                return null;
+            }
+            needs.put(total.getKey(), total.getValue().intValue());
         }
         return needs;
     }

@@ -15,8 +15,9 @@ import com.example.erp.model.QualityCheck;
 /**
  * Records inspections and computes pass rates. A pass rate is passing checks as a
  * percentage of all checks, with two decimals (HALF_UP). An order whose rate is strictly
- * below the threshold is non-compliant; an order without checks has no rate and is left
- * out of the compliance report.
+ * below the threshold is non-compliant; an order without checks has no rate. COMPLETED
+ * orders without checks are listed separately in the compliance report and make it
+ * non-compliant.
  *
  * <p>Runs in the caller's transaction and never commits or rolls back.
  */
@@ -71,7 +72,7 @@ public class QualityControl {
         return overall(checks.countsByOrder());
     }
 
-    /** Orders whose pass rate is below the threshold, in order id order. */
+    /** Orders below the threshold and completed orders never inspected, in order id order. */
     public ComplianceReport complianceReport() throws SQLException {
         Map<String, QualityDao.Counts> byOrder = checks.countsByOrder();
         List<ComplianceReport.OrderQuality> below = new ArrayList<>();
@@ -82,7 +83,8 @@ public class QualityControl {
                 below.add(new ComplianceReport.OrderQuality(e.getKey(), c.getPassed(), c.getFailed(), rate));
             }
         }
-        return new ComplianceReport(threshold, byOrder.size(), overall(byOrder), below);
+        return new ComplianceReport(threshold, byOrder.size(), overall(byOrder), below,
+                orders.findCompletedWithoutChecks());
     }
 
     private static BigDecimal overall(Map<String, QualityDao.Counts> byOrder) {

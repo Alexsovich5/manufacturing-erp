@@ -14,7 +14,7 @@ import com.example.erp.quality.QualityControl;
 /**
  * Collects the KPI summary: orders by status, scheduled machine hours inside a window,
  * materials at or below reorder level, and the overall quality pass rate with the number
- * of orders under the quality threshold.
+ * of orders under the quality threshold and of completed orders without any check.
  *
  * <p>Only reads; runs in the caller's transaction and never commits or rolls back.
  */
@@ -52,6 +52,7 @@ public class KpiService {
                 compliance.getOverallPassRate(),
                 compliance.getOrdersChecked(),
                 compliance.getNonCompliant().size(),
+                compliance.getCompletedWithoutChecks().size(),
                 threshold);
     }
 }

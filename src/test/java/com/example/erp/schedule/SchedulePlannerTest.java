@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -262,5 +263,64 @@ public class SchedulePlannerTest {
 
         assertTrue(e.isScheduled());
         assertEquals(Integer.valueOf(3), e.getMaterialNeeds().get("RM-OIL"));
+    }
+
+    @Test
+    public void materialNeedBeyondIntRangeIsInsufficientNotWrappedNegative() {
+        machines.add(machine("M-01", "CNC", "OPERATIONAL"));
+        bom.put("FG-100", Collections.singletonList(
+                new BomLine("FG-100", "RM-STEEL", new BigDecimal("2"))));
+        stock.put("RM-STEEL", 100);
+        orders.add(order("PO-HUGE", "FG-100", 2000000000, 5, 1)); // needs 4,000,000,000
+
+        PlannedEntry e = plan().get(0);
+
+        assertFalse(e.isScheduled());
+        assertEquals(SkipReason.INSUFFICIENT_MATERIAL, e.getSkipReason());
+    }
+
+    @Test
+    public void bomLinesSummingBeyondIntRangeAreInsufficient() {
+        machines.add(machine("M-01", "CNC", "OPERATIONAL"));
+        bom.put("FG-100", Arrays.asList(
+                new BomLine("FG-100", "RM-STEEL", new BigDecimal("1")),
+                new BomLine("FG-100", "RM-STEEL", new BigDecimal("1"))));
+        stock.put("RM-STEEL", Integer.MAX_VALUE);
+        orders.add(order("PO-HUGE", "FG-100", 1500000000, 5, 1)); // 2 x 1,500,000,000
+
+        PlannedEntry e = plan().get(0);
+
+        assertFalse(e.isScheduled());
+        assertEquals(SkipReason.INSUFFICIENT_MATERIAL, e.getSkipReason());
+        assertEquals(Integer.valueOf(Integer.MAX_VALUE), stock.get("RM-STEEL"));
+    }
+
+    @Test
+    public void negativeBomQuantityIsRejectedInsteadOfAddingStock() {
+        machines.add(machine("M-01", "CNC", "OPERATIONAL"));
+        bom.put("FG-100", Collections.singletonList(
+                new BomLine("FG-100", "RM-STEEL", new BigDecimal("-1"))));
+        stock.put("RM-STEEL", 0);
+        orders.add(order("PO-1", "FG-100", 10, 5, 1));
+
+        try {
+            plan();
+            fail("expected a negative bill-of-materials quantity to be rejected");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("RM-STEEL"));
+        }
+    }
+
+    @Test
+    public void negativeOrderQuantityIsRejected() {
+        machines.add(machine("M-01", "CNC", "OPERATIONAL"));
+        orders.add(order("PO-NEG", "FG-100", -5, 5, 1));
+
+        try {
+            plan();
+            fail("expected a negative order quantity to be rejected");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("PO-NEG"));
+        }
     }
 }

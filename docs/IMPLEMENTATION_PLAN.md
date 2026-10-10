@@ -612,3 +612,54 @@ and `test -f target/surefire-reports/TEST-com.example.erp.build.ComposePortsTest
 ```
 Harden SAP re-import, credential output and image downloads
 ```
+
+---
+
+## T16 — Security and hygiene hardening
+
+**Goal:** Second whole-repository review for injection, secret leakage, exposed services,
+missing data reported as healthy and hygiene problems, including the cross-repository
+required-fix list; fix what was found, test first.
+
+**Found and changed**
+- *Material need overflow scheduled orders without reserving stock (major).* The planner cast
+  `ceil(quantity * qty_per_unit)` to `int`; a need above `Integer.MAX_VALUE` (or two BOM lines
+  summing past it) wrapped negative, passed the stock check, and the order was scheduled with
+  no reservation. Needs are now summed as `long`; a need that does not fit in an `int` is
+  `INSUFFICIENT_MATERIAL`. A negative BOM quantity per unit (which inflated the planner's
+  working stock) and a negative order quantity now fail the command with
+  `IllegalArgumentException`. Tests: `SchedulePlannerTest` (four new cases).
+- *Completed orders without inspection counted as compliant (major).* The compliance report and
+  KPI summary ignored orders with no checks, so a completed order nobody inspected looked
+  compliant, and the KPI printed a measured-looking `0.00` pass rate when no checks existed.
+  `ComplianceReport` now lists `COMPLETED` orders without checks
+  (`OrderDao.findCompletedWithoutChecks`) and is not compliant while any exist; `quality report`
+  prints them; the KPI adds `completed_without_checks` and shows the pass rate as
+  `n/a (no checks recorded)` / an empty CSV value when there are no checks. Tests:
+  `QualityControlTest`, `KpiServiceTest`, `MainTest.qualityRecordAndReport`, `EndToEndIT`.
+- *On-hand overflow (minor).* `InventoryManager.receive` added in `int`; a receipt past
+  `Integer.MAX_VALUE` was rejected with a wrapped negative quantity in the message. It is now
+  checked in `long` and rejected with a clear `IllegalArgumentException`, nothing written.
+  Test: `InventoryManagerTest.receiveBeyondIntRangeIsRejectedAndWritesNothing`.
+- *README limitations (minor).* Added: products with a routing but no BOM are scheduled without
+  a material check (not changed: tests and data model cannot tell "no BOM" from "needs no
+  materials"); `init-db`/`--reset` DDL commits implicitly and `make demo` resets `erp`; any
+  client of the H2 TCP server can run SQL including `CREATE ALIAS`.
+
+**Required cross-repository items re-checked, already satisfied by T15:** secrets in errors and
+output (sentinel `S3NTINEL-pw` tests in `MainTest`/`DatabaseTest`; no logging of
+configuration, URLs or credentials elsewhere); Dockerfile verification bypasses and plain-HTTP
+downloads (`DockerfilesTest`; neither image runs apt); published ports loopback-only
+(`ComposePortsTest` against the rendered compose file; no service publishes a port).
+
+**Checked, no change needed:** all SQL is parameterised (`Sequences.next` validates its
+identifier); no shell execution, deserialisation, web endpoint or path built from command input;
+no `@author`, dated or era comments, debug output or AI mentions; README Layout matches
+`git ls-files` (no files added or removed).
+
+**Acceptance:** `make smoke && make test && python3 ../../tools/check_period.py .`
+
+**Commit:**
+```
+Flag uninspected completed orders and guard planner overflow
+```

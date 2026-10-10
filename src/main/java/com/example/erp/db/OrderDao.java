@@ -94,6 +94,21 @@ public class OrderDao {
         }
     }
 
+    /** Ids of COMPLETED orders that have no quality check, in id order. */
+    public List<String> findCompletedWithoutChecks() throws SQLException {
+        List<String> ids = new ArrayList<>();
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT o.order_id FROM production_orders o WHERE o.status = 'COMPLETED' "
+                + "AND NOT EXISTS (SELECT 1 FROM quality_checks q WHERE q.order_id = o.order_id) "
+                + "ORDER BY o.order_id");
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                ids.add(rs.getString(1));
+            }
+        }
+        return ids;
+    }
+
     /** Number of orders per status, ordered by status; statuses with no orders are absent. */
     public Map<String, Integer> countByStatus() throws SQLException {
         Map<String, Integer> counts = new LinkedHashMap<>();

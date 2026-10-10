@@ -40,13 +40,17 @@ local stand-ins (see "Simulated/mocked integrations").
    that becomes free earliest, computes duration from routing (`minutes_per_unit`),
    checks and reserves materials from the bill of materials, persists schedule rows and
    marks orders `SCHEDULED` in one transaction. Orders that cannot be placed are returned
-   with a reason (`NO_MACHINE`, `NO_ROUTING`, `INSUFFICIENT_MATERIAL`).
+   with a reason (`NO_MACHINE`, `NO_ROUTING`, `INSUFFICIENT_MATERIAL`). A material need that
+   does not fit in an `int` counts as `INSUFFICIENT_MATERIAL`; a negative order quantity or
+   BOM quantity per unit fails the command instead of being planned.
 4. **Inventory manager** — receive, issue, reserve and release stock; every change writes
    an `inventory_movements` row; available = on-hand − reserved; list of materials at or
    below reorder level; rejects negative stock.
 5. **Quality control** — record an inspection (type, result PASS/FAIL, defects, notes),
    pass rate per order and overall, compliance report listing orders under
-   `quality.check.threshold` (default 95 %).
+   `quality.check.threshold` (default 95 %) and, separately, `COMPLETED` orders that have no
+   inspection at all (such an order makes the report non-compliant; missing checks are never
+   counted as passed).
 6. **SAP production-order import from a fake SAP gateway** — `SapOrderSource` interface;
    `FakeSapGateway` reads AUFK/AFKO-shaped CSV fixtures; `SapOrderImporter` maps SAP
    system status to local status and upserts into `production_orders`. The upsert is
@@ -64,7 +68,8 @@ local stand-ins (see "Simulated/mocked integrations").
    The ABAP source stays in the repo as the reference implementation.
 8. **KPI summary** (the trimmed "unified dashboard") — one text/CSV view of: orders by
    status, scheduled machine hours per machine over the horizon, materials below reorder
-   level, overall quality pass rate and number of non-compliant orders.
+   level, overall quality pass rate (`n/a` / empty when no checks exist, never 0.00), number of
+   non-compliant orders and number of completed orders without checks.
 9. **CLI** — single shaded jar, `java -jar manufacturing-erp.jar <command>` with commands
    `init-db [--reset]`, `seed`, `import-sap`, `schedule`, `inventory`, `quality`, `report`,
    `kpi`.
@@ -204,7 +209,7 @@ QualityControl(Connection conn, BigDecimal threshold);      // never commits
 long QualityControl.record(QualityCheck check) throws SQLException; // result in {PASS, FAIL}, defects >= 0
 BigDecimal QualityControl.passRate(String orderId) throws SQLException;  // null when no checks
 BigDecimal QualityControl.overallPassRate() throws SQLException;
-ComplianceReport QualityControl.complianceReport() throws SQLException; // orders below threshold
+ComplianceReport QualityControl.complianceReport() throws SQLException; // orders below threshold, completed orders without checks
 
 // sap
 interface SapOrderSource { List<SapProductionOrder> fetchOrders(String plant, Date from, Date to); }

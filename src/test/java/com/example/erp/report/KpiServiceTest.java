@@ -2,6 +2,7 @@ package com.example.erp.report;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.math.BigDecimal;
@@ -185,6 +186,20 @@ public class KpiServiceTest {
     }
 
     @Test
+    public void completedOrderWithoutChecksIsCountedNotTreatedAsCompliant() throws Exception {
+        seedAll();
+        order("PO-5", "COMPLETED");
+        conn.commit();
+
+        KpiSnapshot s = service.snapshot(from, to);
+
+        assertEquals(1, s.getCompletedWithoutChecks());
+        assertEquals(1, s.getNonCompliantOrders());
+        assertTrue(s.toText(), s.toText().contains("Completed orders without checks: 1"));
+        assertTrue(s.toCsv(), s.toCsv().contains("quality,completed_without_checks,1\n"));
+    }
+
+    @Test
     public void onlyReadsTheDatabase() throws Exception {
         seedAll();
         service.snapshot(from, to);
@@ -196,30 +211,35 @@ public class KpiServiceTest {
     }
 
     @Test
-    public void emptyDatabaseRendersZeros() throws Exception {
+    public void emptyDatabaseRendersZerosAndNoPassRate() throws Exception {
         KpiSnapshot s = service.snapshot(from, to);
         assertEquals(0, s.getTotalOrders());
         assertTrue(s.getOrdersByStatus().isEmpty());
         assertTrue(s.getMachineHours().isEmpty());
         assertTrue(s.getBelowReorder().isEmpty());
-        assertEquals(new BigDecimal("0.00"), s.getOverallPassRate());
+        assertNull(s.getOverallPassRate());
         assertEquals(0, s.getOrdersInspected());
         assertEquals(0, s.getNonCompliantOrders());
+        assertEquals(0, s.getCompletedWithoutChecks());
 
         String text = s.toText();
         assertTrue(text, text.contains("Total orders: 0"));
-        assertTrue(text, text.contains("Overall pass rate: 0.00 %"));
+        assertTrue(text, text.contains("Overall pass rate: n/a (no checks recorded)"));
         assertTrue(text, text.contains("Non-compliant orders: 0"));
+        assertTrue(text, text.contains("Completed orders without checks: 0"));
         assertFalse(text, text.contains("null"));
+        assertFalse(text, text.contains("0.00"));
 
-        String[] csv = s.toCsv().split("\n");
+        String[] csv = s.toCsv().split("\n", -1);
         assertEquals(KpiSnapshot.CSV_HEADER, csv[0]);
         assertEquals(Arrays.asList(
                 KpiSnapshot.CSV_HEADER,
                 "orders,TOTAL,0",
-                "quality,overall_pass_rate,0.00",
+                "quality,overall_pass_rate,",
                 "quality,orders_inspected,0",
-                "quality,non_compliant_orders,0"), Arrays.asList(csv));
+                "quality,non_compliant_orders,0",
+                "quality,completed_without_checks,0",
+                ""), Arrays.asList(csv));
     }
 
     @Test
@@ -252,7 +272,8 @@ public class KpiServiceTest {
                 "below_reorder,RM-3,100",
                 "quality,overall_pass_rate,80.00",
                 "quality,orders_inspected,2",
-                "quality,non_compliant_orders,1"), Arrays.asList(csv.split("\n")));
+                "quality,non_compliant_orders,1",
+                "quality,completed_without_checks,0"), Arrays.asList(csv.split("\n")));
     }
 
     @Test

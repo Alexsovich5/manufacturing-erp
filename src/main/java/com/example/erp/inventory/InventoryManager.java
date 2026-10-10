@@ -21,11 +21,16 @@ public class InventoryManager {
         this.materials = new MaterialDao(conn);
     }
 
-    /** Adds received stock to on-hand. */
+    /** Adds received stock to on-hand; a total beyond the range of an {@code int} is rejected. */
     public void receive(String materialId, int qty) throws SQLException {
         requirePositive(qty);
         Material m = lock(materialId);
-        apply(m, m.getQuantityOnHand() + qty, m.getQuantityReserved(),
+        long onHand = (long) m.getQuantityOnHand() + qty;
+        if (onHand > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("Cannot receive " + qty + " of " + materialId
+                    + ": on-hand " + m.getQuantityOnHand() + " would exceed " + Integer.MAX_VALUE);
+        }
+        apply(m, (int) onHand, m.getQuantityReserved(),
                 new InventoryMovement(materialId, InventoryMovement.RECEIPT, qty, null));
     }
 
