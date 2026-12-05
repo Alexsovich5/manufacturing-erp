@@ -118,9 +118,14 @@ make test                # runs the suite inside the period image
 
 Unit and H2-backed tests cover scheduling, inventory, quality, the SAP import and the report port, plus CLI integration tests against the H2 server; nothing is tested against real SAP or Oracle.
 
+GitHub Actions runs the same `make test`, integration tests included, on every push and pull request (`.github/workflows/test.yml`).
+
 ## Layout
 
 ```
+.github/
+  workflows/
+    test.yml
 .gitignore
 Makefile
 abap/

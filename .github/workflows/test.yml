@@ -1,0 +1,63 @@
+# Runs the full test suite on every push and pull request, the same way a
+# developer does locally: `make test`, inside the project's 2017-era Docker
+# images (OpenJDK 8u131, Maven 3.5.0, H2 1.4.195). Nothing here installs a
+# JDK or Maven on the runner, so the toolchain pin and the enforcer check in
+# pom.xml apply unchanged.
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: make test (unit + H2 integration)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build the period images
+        run: docker compose build
+
+      # `make test` renders the compose config (checked by ComposePortsTest),
+      # starts the H2 server as a dependency of the app service, and runs
+      # `mvn -B verify`: surefire for unit tests, failsafe for the *IT tests
+      # against jdbc:h2:tcp://db:9092/erp_it.
+      - name: make test
+        run: make test
+
+      # Failsafe would also fail the build if ERP_IT_DB_URL were missing, but
+      # this guards against the integration tests silently not running at all.
+      - name: Check the integration tests ran
+        run: |
+          summary=target/failsafe-reports/failsafe-summary.xml
+          test -f "$summary" || { echo "::error::$summary is missing"; exit 1; }
+          completed=$(sed -n 's:.*<completed>\([0-9]*\)</completed>.*:\1:p' "$summary")
+          echo "Integration tests completed: ${completed:-0}"
+          [ "${completed:-0}" -gt 0 ] || { echo "::error::no integration tests ran"; exit 1; }
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports
+          path: |
+            target/surefire-reports/
+            target/failsafe-reports/
+            target/compose.rendered.yml
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Stop containers
+        if: always()
+        run: docker compose down --volumes --remove-orphans
