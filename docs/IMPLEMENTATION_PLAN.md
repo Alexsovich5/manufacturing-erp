@@ -663,3 +663,45 @@ no `@author`, dated or era comments, debug output or AI mentions; README Layout 
 ```
 Flag uninspected completed orders and guard planner overflow
 ```
+
+---
+
+## T17 — Keep schedule and reservations in line with SAP changes; require a BOM
+
+**Goal:** Close the two data-integrity gaps listed in the README: an SAP re-import that
+changes a scheduled order's quantity left its slot and reservations sized for the old
+quantity, and a routed product with no bill of materials was scheduled with no stock check.
+
+**Changed**
+- *Stale slot and reservations after an SAP quantity change (major).* `SapOrderImporter`
+  now hands an order that stays `SCHEDULED` but whose quantity or material changed to the new
+  `schedule/ScheduleResizer`. It resizes in place (same start, new end, per-material
+  release/reserve through `InventoryManager`, so the ledger records every change) when the
+  order has one schedule row, the product still routes to that machine's type and has a BOM,
+  available stock covers any increase and a longer run does not overlap the next run on the
+  machine. Otherwise it releases everything the order still holds, deletes its rows and sets
+  it back to `OPEN` for the next `schedule` run. `import-sap` prints `RESIZED` /
+  `UNSCHEDULED` lines. New DAO methods: `ScheduleDao.findByOrder`, `countOverlapping`,
+  `updateEndTime`, `deleteByOrder`; `MaterialDao.materialsMovedFor`; `MachineDao.find`.
+  Tests: `SapReimportResizeTest` (shrink, grow, grow into next run, grow beyond stock,
+  material changed to a product without BOM, unchanged, open order, rollback),
+  `MainTest.reimportWithChangedQuantityResizesScheduledOrder`, `DaoTest`.
+- *Routed product without BOM scheduled unchecked (major).* Rule: a product with a routing
+  and no BOM lines is skipped with the new `SkipReason.NO_BOM` and reserves nothing. A
+  product that consumes no raw materials is declared with the new column
+  `product_routing.bom_required CHAR(1) DEFAULT 'Y' NOT NULL` (`'N'`), exposed as
+  `Routing.isBomRequired()`. `NO_BOM` is checked after the machine, so `NO_MACHINE` keeps
+  priority. Tests: `SchedulePlannerTest` (four new cases), `DaoTest` (default, round trip,
+  check constraint); planner and scheduler fixtures that relied on BOM-less products now
+  declare them material-free.
+
+**Not changed:** reservations of orders SAP reports as `IN_PROGRESS`/`COMPLETED`, and SAP
+finish-date changes, are still not reflected in the schedule. Existing databases need
+`init-db --reset` (no migrations).
+
+**Acceptance:** `make test` (204 unit tests; `SchemaIT`, `EndToEndIT` against the H2 server).
+
+**Commit:**
+```
+Resize scheduled orders on SAP quantity change and require a BOM
+```

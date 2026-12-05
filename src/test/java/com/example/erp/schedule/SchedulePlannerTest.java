@@ -43,8 +43,10 @@ public class SchedulePlannerTest {
         routings = new HashMap<String, Routing>();
         bom = new HashMap<String, List<BomLine>>();
         stock = new HashMap<String, Integer>();
-        routings.put("FG-100", new Routing("FG-100", "CNC", new BigDecimal("1.5")));
-        routings.put("FG-200", new Routing("FG-200", "PRESS", new BigDecimal("2")));
+        // Declared material-free so the sequencing tests need no BOM; tests that add BOM
+        // lines for these products still get them checked and consumed.
+        routings.put("FG-100", new Routing("FG-100", "CNC", new BigDecimal("1.5"), false));
+        routings.put("FG-200", new Routing("FG-200", "PRESS", new BigDecimal("2"), false));
     }
 
     private static ProductionOrder order(String id, String product, int qty, int priority, int dueDay) {
@@ -215,6 +217,56 @@ public class SchedulePlannerTest {
     }
 
     @Test
+    public void routedProductWithoutBomIsSkippedWithNoBomAndConsumesNothing() {
+        machines.add(machine("M-01", "CNC", "OPERATIONAL"));
+        routings.put("FG-500", new Routing("FG-500", "CNC", new BigDecimal("1")));
+        stock.put("RM-1", 100);
+        orders.add(order("PO-NOBOM", "FG-500", 10, 9, 1));
+        orders.add(order("PO-NEXT", "FG-100", 10, 1, 1));
+
+        List<PlannedEntry> result = plan();
+
+        PlannedEntry noBom = find(result, "PO-NOBOM");
+        assertFalse(noBom.isScheduled());
+        assertEquals(SkipReason.NO_BOM, noBom.getSkipReason());
+        assertTrue(noBom.getMaterialNeeds().isEmpty());
+        // The skipped order does not occupy the machine.
+        assertEquals(HORIZON, find(result, "PO-NEXT").getStartTime());
+        assertEquals(Integer.valueOf(100), stock.get("RM-1"));
+    }
+
+    @Test
+    public void emptyBomListCountsAsMissingBom() {
+        machines.add(machine("M-01", "CNC", "OPERATIONAL"));
+        routings.put("FG-500", new Routing("FG-500", "CNC", new BigDecimal("1")));
+        bom.put("FG-500", Collections.<BomLine>emptyList());
+        orders.add(order("PO-1", "FG-500", 10, 5, 1));
+
+        assertEquals(SkipReason.NO_BOM, find(plan(), "PO-1").getSkipReason());
+    }
+
+    @Test
+    public void materialFreeRoutingIsScheduledWithoutBom() {
+        machines.add(machine("M-01", "CNC", "OPERATIONAL"));
+        routings.put("FG-500", new Routing("FG-500", "CNC", new BigDecimal("1"), false));
+        orders.add(order("PO-1", "FG-500", 10, 5, 1));
+
+        PlannedEntry e = find(plan(), "PO-1");
+
+        assertTrue(e.isScheduled());
+        assertTrue(e.getMaterialNeeds().isEmpty());
+        assertEquals(new Date(HORIZON.getTime() + 10 * MINUTE), e.getEndTime());
+    }
+
+    @Test
+    public void noMachineIsReportedBeforeMissingBom() {
+        routings.put("FG-500", new Routing("FG-500", "LASER", new BigDecimal("1")));
+        orders.add(order("PO-1", "FG-500", 10, 5, 1));
+
+        assertEquals(SkipReason.NO_MACHINE, find(plan(), "PO-1").getSkipReason());
+    }
+
+    @Test
     public void laterLowerPriorityOrderFitsAfterEarlierOneIsSkipped() {
         machines.add(machine("M-01", "CNC", "OPERATIONAL"));
         orders.add(order("PO-HIGH", "FG-200", 5, 9, 1));  // PRESS: no machine
@@ -242,7 +294,7 @@ public class SchedulePlannerTest {
 
     @Test
     public void fractionalDurationRoundsUpToWholeMinute() {
-        routings.put("FG-300", new Routing("FG-300", "CNC", new BigDecimal("0.7")));
+        routings.put("FG-300", new Routing("FG-300", "CNC", new BigDecimal("0.7"), false));
         machines.add(machine("M-01", "CNC", "OPERATIONAL"));
         orders.add(order("PO-1", "FG-300", 3, 5, 1)); // 2.1 min -> 3
 

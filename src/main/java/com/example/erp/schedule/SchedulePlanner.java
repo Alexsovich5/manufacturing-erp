@@ -25,6 +25,8 @@ import com.example.erp.model.Routing;
  * Run time is {@code ceil(quantity * minutes_per_unit)} minutes. Every bill-of-materials
  * line needs {@code ceil(quantity * qty_per_unit)} units; if any line exceeds the remaining
  * stock (or the range of an {@code int}) the order is skipped and no stock is consumed. A
+ * product with no bill-of-materials lines is skipped with {@link SkipReason#NO_BOM} unless
+ * its routing declares it material-free ({@link Routing#isBomRequired()} false). A
  * negative order quantity or quantity per unit is rejected with an
  * {@link IllegalArgumentException} instead of being planned.
  *
@@ -82,7 +84,13 @@ public class SchedulePlanner {
                 continue;
             }
 
-            Map<String, Integer> needs = materialNeeds(order, bom.get(order.getProductId()));
+            List<BomLine> lines = bom.get(order.getProductId());
+            if (missingBom(routing, lines)) {
+                result.add(PlannedEntry.skipped(order.getOrderId(), SkipReason.NO_BOM));
+                continue;
+            }
+
+            Map<String, Integer> needs = materialNeeds(order.getQuantity(), lines);
             if (needs == null || !covered(needs, stock)) {
                 result.add(PlannedEntry.skipped(order.getOrderId(),
                         SkipReason.INSUFFICIENT_MATERIAL));
@@ -93,9 +101,7 @@ public class SchedulePlanner {
             }
 
             long start = Math.max(machineFree.get(machine.getMachineId()), horizonStart.getTime());
-            long minutes = ceilToLong(routing.getMinutesPerUnit()
-                    .multiply(BigDecimal.valueOf(order.getQuantity())));
-            long end = start + minutes * MILLIS_PER_MINUTE;
+            long end = start + runMillis(routing, order.getQuantity());
             machineFree.put(machine.getMachineId(), end);
 
             result.add(PlannedEntry.scheduled(order.getOrderId(), machine.getMachineId(),
@@ -126,15 +132,29 @@ public class SchedulePlanner {
     }
 
     /**
-     * Material quantities the order consumes, or {@code null} when a quantity does not fit
-     * in an {@code int}: no stock level can cover it.
+     * True when the product has no bill-of-materials lines although its routing requires
+     * them: such an order cannot be checked against stock and must not be scheduled.
+     */
+    static boolean missingBom(Routing routing, List<BomLine> lines) {
+        return routing.isBomRequired() && (lines == null || lines.isEmpty());
+    }
+
+    /** Run time of {@code quantity} units in milliseconds: whole minutes, rounded up. */
+    static long runMillis(Routing routing, int quantity) {
+        return ceilToLong(routing.getMinutesPerUnit().multiply(BigDecimal.valueOf(quantity)))
+                * MILLIS_PER_MINUTE;
+    }
+
+    /**
+     * Material quantities {@code quantity} units consume, or {@code null} when a quantity
+     * does not fit in an {@code int}: no stock level can cover it.
      *
      * @throws IllegalArgumentException for a negative quantity per unit
      */
-    private static Map<String, Integer> materialNeeds(ProductionOrder order, List<BomLine> lines) {
+    static Map<String, Integer> materialNeeds(int quantity, List<BomLine> lines) {
         Map<String, Long> totals = new LinkedHashMap<String, Long>();
         if (lines != null) {
-            BigDecimal qty = BigDecimal.valueOf(order.getQuantity());
+            BigDecimal qty = BigDecimal.valueOf(quantity);
             for (BomLine line : lines) {
                 if (line.getQtyPerUnit().signum() < 0) {
                     throw new IllegalArgumentException("Bill of materials of " + line.getProductId()

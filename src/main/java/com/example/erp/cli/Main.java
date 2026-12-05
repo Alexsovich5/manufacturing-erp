@@ -226,8 +226,15 @@ public class Main {
         return new Prepared(true, new Action() {
             @Override
             public void execute(Connection conn, AppConfig config, PrintStream out) throws SQLException {
-                int n = new SapOrderImporter(conn, sapSource(config)).importOrders(plant, from, to);
+                SapOrderImporter importer = new SapOrderImporter(conn, sapSource(config));
+                int n = importer.importOrders(plant, from, to);
                 out.println("Imported " + n + " orders from SAP plant " + plant);
+                for (String id : importer.getResized()) {
+                    out.println("  " + id + " RESIZED");
+                }
+                for (String id : importer.getUnscheduled()) {
+                    out.println("  " + id + " UNSCHEDULED (back to OPEN, run schedule again)");
+                }
             }
         });
     }

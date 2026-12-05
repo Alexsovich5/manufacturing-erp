@@ -16,7 +16,7 @@ import com.example.erp.model.Routing;
 public class RoutingDao {
 
     private static final String SELECT =
-            "SELECT product_id, machine_type, minutes_per_unit FROM product_routing ";
+            "SELECT product_id, machine_type, minutes_per_unit, bom_required FROM product_routing ";
 
     private final Connection conn;
 
@@ -26,10 +26,12 @@ public class RoutingDao {
 
     public void insert(Routing r) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(
-                "INSERT INTO product_routing (product_id, machine_type, minutes_per_unit) VALUES (?, ?, ?)")) {
+                "INSERT INTO product_routing (product_id, machine_type, minutes_per_unit, bom_required) "
+                + "VALUES (?, ?, ?, ?)")) {
             ps.setString(1, r.getProductId());
             ps.setString(2, r.getMachineType());
             ps.setBigDecimal(3, r.getMinutesPerUnit());
+            ps.setString(4, r.isBomRequired() ? "Y" : "N");
             ps.executeUpdate();
         }
     }
@@ -59,6 +61,6 @@ public class RoutingDao {
 
     private static Routing map(ResultSet rs) throws SQLException {
         return new Routing(rs.getString("product_id"), rs.getString("machine_type"),
-                rs.getBigDecimal("minutes_per_unit"));
+                rs.getBigDecimal("minutes_per_unit"), !"N".equals(rs.getString("bom_required")));
     }
 }

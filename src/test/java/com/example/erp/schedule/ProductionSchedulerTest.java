@@ -112,7 +112,7 @@ public class ProductionSchedulerTest {
     /*
      * CNC-01 is the only operational machine. FG-100 runs on CNC at 1.5 min/unit and needs
      * 2 RM-STEEL + 1 RM-BOLT per unit; FG-200 needs a PRESS (in maintenance); FG-300 has no
-     * routing; FG-400 runs on CNC and needs no material.
+     * routing; FG-400 runs on CNC and is declared material-free (bom_required = 'N').
      *
      * PO-A (prio 9, 40 units): steel 80, bolt 40, 60 min -> 00:00-01:00
      * PO-B (prio 5, 40 units): steel 80, bolt 40, 60 min -> 01:00-02:00
@@ -128,7 +128,7 @@ public class ProductionSchedulerTest {
         RoutingDao routings = new RoutingDao(conn);
         routings.insert(new Routing("FG-100", "CNC", new BigDecimal("1.50")));
         routings.insert(new Routing("FG-200", "PRESS", new BigDecimal("0.50")));
-        routings.insert(new Routing("FG-400", "CNC", new BigDecimal("3.00")));
+        routings.insert(new Routing("FG-400", "CNC", new BigDecimal("3.00"), false));
 
         MaterialDao materials = new MaterialDao(conn);
         materials.insert(material("RM-STEEL", 500));

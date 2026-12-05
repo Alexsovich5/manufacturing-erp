@@ -6,6 +6,7 @@ import static org.junit.Assert.assertTrue;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.PrintStream;
 import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
@@ -189,6 +190,37 @@ public class MainTest {
         assertEquals(2, queryInt("SELECT COUNT(*) FROM production_orders WHERE status = 'SCHEDULED'"));
         assertEquals(reserved, queryInt("SELECT SUM(quantity_reserved) FROM material_inventory"));
         assertEquals(movements, queryInt("SELECT COUNT(*) FROM inventory_movements"));
+    }
+
+    @Test
+    public void reimportWithChangedQuantityResizesScheduledOrder() throws Exception {
+        File fixtures = tmp.newFolder("sap");
+        for (String name : new String[] {"aufk.csv", "afko.csv"}) {
+            try (InputStream in = getClass().getResourceAsStream("/sap-fixtures/" + name)) {
+                Files.copy(in, new File(fixtures, name).toPath());
+            }
+        }
+        String props = new String(Files.readAllBytes(config.toPath()), StandardCharsets.UTF_8)
+                .replace("sap.fixture.dir=classpath:sap-fixtures", "sap.fixture.dir=" + fixtures.getPath());
+        Files.write(config.toPath(), props.getBytes(StandardCharsets.UTF_8));
+        prepare();
+        assertEquals(err, 0, run("import-sap", "--plant", "1000", "--from", "2017-03-01", "--to", "2017-03-31"));
+        assertEquals(err, 0, run("schedule", "--from", "2017-03-01", "--to", "2017-03-31"));
+        // 000001000101: 500 x FG-100 needs 2 RM-STEEL per unit.
+        assertEquals(1000, queryInt("SELECT quantity_reserved FROM material_inventory WHERE material_id = 'RM-STEEL'"));
+
+        File afko = new File(fixtures, "afko.csv");
+        String rows = new String(Files.readAllBytes(afko.toPath()), StandardCharsets.UTF_8)
+                .replace("000001000101,FG-100,500,", "000001000101,FG-100,300,");
+        Files.write(afko.toPath(), rows.getBytes(StandardCharsets.UTF_8));
+        assertEquals(err, 0, run("import-sap", "--plant", "1000", "--from", "2017-03-01", "--to", "2017-03-31"));
+
+        assertTrue(out, out.contains("000001000101 RESIZED"));
+        assertEquals(600, queryInt("SELECT quantity_reserved FROM material_inventory WHERE material_id = 'RM-STEEL'"));
+        assertEquals(2, queryInt("SELECT COUNT(*) FROM production_schedule"));
+        // 300 units x 0.5 min = 150 min from the original start.
+        assertEquals(150, queryInt("SELECT DATEDIFF('MINUTE', start_time, end_time) FROM production_schedule "
+                + "WHERE order_id = '000001000101'"));
     }
 
     private static final String SENTINEL = "S3NTINEL-pw";

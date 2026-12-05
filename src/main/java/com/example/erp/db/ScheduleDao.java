@@ -89,6 +89,66 @@ public class ScheduleDao {
         return hours;
     }
 
+    /** Schedule rows of one order, in start-time order; empty when it has none. */
+    public List<ScheduleEntry> findByOrder(String orderId) throws SQLException {
+        List<ScheduleEntry> entries = new ArrayList<>();
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT order_id, machine_id, start_time, end_time, status FROM production_schedule "
+                + "WHERE order_id = ? ORDER BY start_time, schedule_id")) {
+            ps.setString(1, orderId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    ScheduleEntry e = new ScheduleEntry();
+                    e.setOrderId(rs.getString("order_id"));
+                    e.setMachineId(rs.getString("machine_id"));
+                    e.setStartTime(new Date(rs.getTimestamp("start_time").getTime()));
+                    e.setEndTime(new Date(rs.getTimestamp("end_time").getTime()));
+                    e.setStatus(rs.getString("status"));
+                    entries.add(e);
+                }
+            }
+        }
+        return entries;
+    }
+
+    /**
+     * Number of schedule rows on {@code machineId}, other than those of {@code orderId},
+     * that overlap {@code [from, to)}.
+     */
+    public int countOverlapping(String machineId, String orderId, Date from, Date to) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT COUNT(*) FROM production_schedule WHERE machine_id = ? AND order_id <> ? "
+                + "AND start_time < ? AND end_time > ?")) {
+            ps.setString(1, machineId);
+            ps.setString(2, orderId);
+            ps.setTimestamp(3, new Timestamp(to.getTime()));
+            ps.setTimestamp(4, new Timestamp(from.getTime()));
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getInt(1);
+            }
+        }
+    }
+
+    /** Sets the end time of the order's schedule rows; returns the number of rows changed. */
+    public int updateEndTime(String orderId, Date endTime) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "UPDATE production_schedule SET end_time = ? WHERE order_id = ?")) {
+            ps.setTimestamp(1, new Timestamp(endTime.getTime()));
+            ps.setString(2, orderId);
+            return ps.executeUpdate();
+        }
+    }
+
+    /** Deletes the order's schedule rows; returns the number of rows deleted. */
+    public int deleteByOrder(String orderId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "DELETE FROM production_schedule WHERE order_id = ?")) {
+            ps.setString(1, orderId);
+            return ps.executeUpdate();
+        }
+    }
+
     /** Latest scheduled end time per machine, ordered by machine id; unscheduled machines are absent. */
     public Map<String, Date> latestEndByMachine() throws SQLException {
         Map<String, Date> latest = new LinkedHashMap<>();

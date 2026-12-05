@@ -21,10 +21,16 @@ Personal project built on the 2017-era stack (Java 8, Maven 3.5, H2 in Oracle mo
 - Production scheduler: open orders due in a window are sorted by priority then due date,
   placed on the earliest-free operational machine of the routed type, sized from the
   routing, checked and reserved against the bill of materials, and committed in one
-  transaction; unplaceable orders are returned with `NO_MACHINE`, `NO_ROUTING` or
-  `INSUFFICIENT_MATERIAL` (also when a material need exceeds the `int` range), and negative
+  transaction; unplaceable orders are returned with `NO_MACHINE`, `NO_ROUTING`,
+  `NO_BOM` or `INSUFFICIENT_MATERIAL` (also when a material need exceeds the `int` range), and negative
   order or BOM quantities fail the command — `SchedulePlanner.java`, `ProductionScheduler.java`; tested in
   `SchedulePlannerTest.java` and `ProductionSchedulerTest.java`.
+- Missing bill of materials: a product with a routing but no BOM lines is skipped with
+  `NO_BOM` and nothing is reserved, because a missing BOM looks the same as an empty one. A
+  product that really consumes no raw materials is declared with
+  `product_routing.bom_required = 'N'` and is then scheduled without a stock check —
+  `Routing.java`, `RoutingDao.java`, `sql/schema.sql`; tested in `SchedulePlannerTest.java`
+  and `DaoTest.java`.
 - Inventory manager: receive, issue, reserve and release stock, each writing a ledger row;
   available stock is on-hand minus reserved; negative stock and on-hand overflow are rejected;
   materials at or below reorder level are listed — `InventoryManager.java`; tested in
@@ -36,9 +42,16 @@ Personal project built on the 2017-era stack (Java 8, Maven 3.5, H2 in Oracle mo
 - SAP production-order import from AUFK/AFKO-shaped CSV fixtures behind the
   `SapOrderSource` interface, with SAP status mapping and an UPDATE-then-INSERT upsert; a
   re-import keeps local priority and leaves already scheduled orders scheduled, so nothing is
-  booked or reserved twice —
-  `FakeSapGateway.java`, `SapOrderImporter.java`, `aufk.csv`, `afko.csv`; tested in
-  `FakeSapGatewayTest.java` and `SapOrderImporterTest.java`.
+  booked or reserved twice. When SAP changes the quantity or material of an order that is
+  still scheduled, its slot keeps its start and gets a new end time and its reservations are
+  topped up or released to match; when the longer run would overlap the next run on the
+  machine, the extra stock is not available, or the product no longer has a routing to that
+  machine type or a BOM, every reservation of the order is released, its slot is deleted and
+  it goes back to `OPEN` for the next `schedule` run. `import-sap` lists such orders as
+  `RESIZED` or `UNSCHEDULED` —
+  `FakeSapGateway.java`, `SapOrderImporter.java`, `ScheduleResizer.java`, `aufk.csv`,
+  `afko.csv`; tested in `FakeSapGatewayTest.java`, `SapOrderImporterTest.java`,
+  `SapReimportResizeTest.java` and `MainTest.java`.
 - Java port of the `Z_PRODUCTION_REPORT` ABAP report: totals, completed orders,
   efficiency rounded HALF_UP to two decimals and the fixed-column order listing —
   `ProductionReport.java`; tested in `ProductionReportTest.java` against the golden file
@@ -79,11 +92,12 @@ Personal project built on the 2017-era stack (Java 8, Maven 3.5, H2 in Oracle mo
 - The H2 TCP server is lab software: it accepts any client on the compose network, creates a
   database on first connect and uses the `DB_PASSWORD` value (empty unless set). It publishes
   no host port and is reachable only from the compose network.
-- An SAP re-import that changes the quantity of an already scheduled order does not resize
-  its schedule entry or reservations.
-- A product with a routing but no bill-of-materials lines is scheduled without any material
-  check or reservation; the scheduler cannot tell a missing BOM from a product that needs no
-  materials.
+- An SAP re-import resizes only orders that are still `SCHEDULED`. Reservations of an order
+  SAP reports as in progress or completed are left as they are, and a changed SAP finish date
+  does not move a slot.
+- A database created before the `product_routing.bom_required` column existed has to be
+  recreated with `init-db --reset` (or given the column with `ALTER TABLE`); there are no
+  schema migrations.
 - `init-db` and `init-db --reset` run DDL, which Oracle and H2 commit implicitly, so a failure
   part-way through a reset is not rolled back and the dropped data is gone. `make demo` resets
   the `erp` database on every run.
@@ -193,6 +207,7 @@ src/
               PlannedEntry.java
               ProductionScheduler.java
               SchedulePlanner.java
+              ScheduleResizer.java
               ScheduleResult.java
               SkipReason.java
     resources/
@@ -233,6 +248,7 @@ src/
             sap/
               FakeSapGatewayTest.java
               SapOrderImporterTest.java
+              SapReimportResizeTest.java
             schedule/
               ProductionSchedulerTest.java
               SchedulePlannerTest.java

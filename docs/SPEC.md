@@ -40,9 +40,12 @@ local stand-ins (see "Simulated/mocked integrations").
    that becomes free earliest, computes duration from routing (`minutes_per_unit`),
    checks and reserves materials from the bill of materials, persists schedule rows and
    marks orders `SCHEDULED` in one transaction. Orders that cannot be placed are returned
-   with a reason (`NO_MACHINE`, `NO_ROUTING`, `INSUFFICIENT_MATERIAL`). A material need that
+   with a reason (`NO_MACHINE`, `NO_ROUTING`, `NO_BOM`, `INSUFFICIENT_MATERIAL`). A material need that
    does not fit in an `int` counts as `INSUFFICIENT_MATERIAL`; a negative order quantity or
-   BOM quantity per unit fails the command instead of being planned.
+   BOM quantity per unit fails the command instead of being planned. A product with a routing
+   but no bill-of-materials lines is `NO_BOM` (checked after the machine, so a missing machine
+   is still reported as `NO_MACHINE`), unless its routing has `bom_required = 'N'`, which
+   declares a product that consumes no raw materials.
 4. **Inventory manager** — receive, issue, reserve and release stock; every change writes
    an `inventory_movements` row; available = on-hand − reserved; list of materials at or
    below reorder level; rejects negative stock.
@@ -60,7 +63,15 @@ local stand-ins (see "Simulated/mocked integrations").
    Oracle, so neither is used. A re-import keeps an existing order's local priority, and an
    order already `SCHEDULED` stays `SCHEDULED` while SAP still reports it as open, so the
    scheduler never books or reserves materials for it twice; SAP progress (`IN_PROGRESS`,
-   `COMPLETED`) still overrides.
+   `COMPLETED`) still overrides. When SAP changes the quantity or material of an order that
+   stays `SCHEDULED`, `ScheduleResizer` applies the planner's rules in the same transaction:
+   if the order has one schedule row, a routing to that row's machine type, a BOM (or
+   `bom_required = 'N'`), enough available stock for any extra material, and a longer run does
+   not overlap another run on the machine, the row keeps its start, gets the new end time and
+   reservations are released or added per material (ledger balance from `reservedFor`
+   against the new need). Otherwise every reservation the order holds is released, its rows
+   are deleted and it returns to `OPEN`, so the next `schedule` run re-plans it.
+   `import-sap` prints these orders as `RESIZED` or `UNSCHEDULED`.
 7. **Production report (Java port of `Z_PRODUCTION_REPORT`)** — selection by plant and
    start-date range, total orders, completed (confirmed yield > 0), efficiency % (2
    decimals, HALF_UP), fixed-column order listing matching the ABAP `WRITE` layout, and a
@@ -148,7 +159,7 @@ KpiService), `cli` (Main).
 |---|---|
 | `production_orders` | `order_id VARCHAR2(20) PK`, `product_id`, `plant VARCHAR2(4)`, `quantity NUMBER(10)`, `confirmed_qty NUMBER(10) DEFAULT 0`, `priority NUMBER(2) DEFAULT 5`, `status VARCHAR2(20) DEFAULT 'OPEN'` (OPEN, SCHEDULED, IN_PROGRESS, COMPLETED), `due_date DATE`, `source VARCHAR2(10) DEFAULT 'LOCAL'` (LOCAL, SAP), `created_at`, `updated_at` |
 | `machines` | as existing (`machine_id`, `machine_type`, `capacity_per_hour`, `status`, `location`, `last_maintenance`) |
-| `product_routing` | `product_id PK`, `machine_type`, `minutes_per_unit NUMBER(6,2)` |
+| `product_routing` | `product_id PK`, `machine_type`, `minutes_per_unit NUMBER(6,2)`, `bom_required CHAR(1) DEFAULT 'Y'` (Y, N) |
 | `bill_of_materials` | `(product_id, material_id) PK`, `qty_per_unit NUMBER(10,3)` |
 | `material_inventory` | existing columns + `quantity_reserved NUMBER(10) DEFAULT 0` |
 | `inventory_movements` | `movement_id NUMBER(19) PK` (from `seq_movement`), `material_id FK`, `movement_type` (RECEIPT, ISSUE, RESERVE, RELEASE), `quantity`, `order_id NULL`, `created_at` |
@@ -368,6 +379,7 @@ No file is deleted.
   database on first connect, and uses the `${DB_PASSWORD}` value (empty unless set). It is not
   published on any host port, and `ComposePortsTest` fails if a published port is ever bound to
   anything but `127.0.0.1`.
-- An SAP re-import that changes the quantity of an already scheduled order does not resize
-  its schedule entry or reservations.
+- An SAP re-import resizes only orders still `SCHEDULED`; reservations of orders SAP reports
+  as in progress or completed are not adjusted, and a changed finish date does not move a
+  slot.
 - KPI "dashboard" is text/CSV only.

@@ -219,6 +219,11 @@ public class DaoTest {
         assertEquals(40, found.getCapacityPerHour());
         assertEquals("OPERATIONAL", found.getStatus());
         assertEquals(0L, found.getNextAvailable().getTime());
+
+        Machine byId = dao.find("PRESS-01");
+        assertEquals("PRESS", byId.getType());
+        assertEquals("MAINTENANCE", byId.getStatus());
+        assertNull(dao.find("NOPE"));
     }
 
     // ---- RoutingDao ----
@@ -238,6 +243,31 @@ public class DaoTest {
         assertEquals(2, all.size());
         assertEquals("PRESS", all.get("FG-200").getMachineType());
         assertEquals(0, new BigDecimal("0.25").compareTo(all.get("FG-200").getMinutesPerUnit()));
+    }
+
+    @Test
+    public void routingBomRequiredDefaultsToYesAndRoundTrips() throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "INSERT INTO product_routing (product_id, machine_type, minutes_per_unit) VALUES ('FG-1', 'CNC', 1)")) {
+            ps.executeUpdate();
+        }
+        RoutingDao dao = new RoutingDao(conn);
+        dao.insert(new Routing("FG-2", "CNC", new BigDecimal("1"), false));
+        dao.insert(new Routing("FG-3", "CNC", new BigDecimal("1")));
+
+        assertTrue(dao.find("FG-1").isBomRequired());
+        assertTrue(!dao.find("FG-2").isBomRequired());
+        assertTrue(dao.findAll().get("FG-3").isBomRequired());
+        assertTrue(!dao.findAll().get("FG-2").isBomRequired());
+    }
+
+    @Test(expected = SQLException.class)
+    public void routingBomRequiredRejectsOtherValues() throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "INSERT INTO product_routing (product_id, machine_type, minutes_per_unit, bom_required) "
+                + "VALUES ('FG-1', 'CNC', 1, 'X')")) {
+            ps.executeUpdate();
+        }
     }
 
     // ---- BomDao ----
@@ -389,6 +419,22 @@ public class DaoTest {
         assertEquals(10, dao.reservedFor("RM-STEEL", "PO-1"));
     }
 
+    @Test
+    public void materialsMovedForListsEachMaterialOfTheOrderOnce() throws SQLException {
+        MaterialDao dao = new MaterialDao(conn);
+        dao.insert(material("RM-STEEL", 500, 0, 100));
+        dao.insert(material("RM-BOLT", 500, 0, 100));
+        dao.insertMovement(new InventoryMovement("RM-STEEL", "RESERVE", 10, "PO-1"));
+        dao.insertMovement(new InventoryMovement("RM-STEEL", "RELEASE", 10, "PO-1"));
+        dao.insertMovement(new InventoryMovement("RM-BOLT", "RESERVE", 5, "PO-1"));
+        dao.insertMovement(new InventoryMovement("RM-BOLT", "RESERVE", 5, "PO-2"));
+        dao.insertMovement(new InventoryMovement("RM-STEEL", "RECEIPT", 50, null));
+
+        assertEquals(java.util.Arrays.asList("RM-BOLT", "RM-STEEL"), dao.materialsMovedFor("PO-1"));
+        assertEquals(java.util.Collections.singletonList("RM-BOLT"), dao.materialsMovedFor("PO-2"));
+        assertTrue(dao.materialsMovedFor("PO-3").isEmpty());
+    }
+
     @Test(expected = SQLException.class)
     public void movementTypeIsConstrained() throws SQLException {
         MaterialDao dao = new MaterialDao(conn);
@@ -430,6 +476,47 @@ public class DaoTest {
             m.setStatus("OPERATIONAL");
             machines.insert(m);
         }
+    }
+
+    @Test
+    public void scheduleFindUpdateAndDeleteByOrder() throws SQLException {
+        seedOrdersAndMachines();
+        ScheduleDao dao = new ScheduleDao(conn);
+        List<ScheduleEntry> batch = new ArrayList<>();
+        batch.add(entry("PO-1", "CNC-01", "2017-03-01 08:00", "2017-03-01 10:00"));
+        batch.add(entry("PO-2", "CNC-01", "2017-03-01 10:00", "2017-03-01 11:00"));
+        dao.insertBatch(batch);
+
+        List<ScheduleEntry> found = dao.findByOrder("PO-1");
+        assertEquals(1, found.size());
+        assertEquals("CNC-01", found.get(0).getMachineId());
+        assertEquals(at("2017-03-01 08:00"), found.get(0).getStartTime());
+        assertEquals(at("2017-03-01 10:00"), found.get(0).getEndTime());
+        assertEquals("SCHEDULED", found.get(0).getStatus());
+        assertTrue(dao.findByOrder("PO-3").isEmpty());
+
+        assertEquals(1, dao.updateEndTime("PO-1", at("2017-03-01 09:00")));
+        assertEquals(at("2017-03-01 09:00"), dao.findByOrder("PO-1").get(0).getEndTime());
+
+        assertEquals(1, dao.deleteByOrder("PO-1"));
+        assertTrue(dao.findByOrder("PO-1").isEmpty());
+        assertEquals(1, dao.findByOrder("PO-2").size());
+    }
+
+    @Test
+    public void scheduleCountOverlappingIgnoresOwnOrderAdjacentRunsAndOtherMachines() throws SQLException {
+        seedOrdersAndMachines();
+        ScheduleDao dao = new ScheduleDao(conn);
+        List<ScheduleEntry> batch = new ArrayList<>();
+        batch.add(entry("PO-1", "CNC-01", "2017-03-01 08:00", "2017-03-01 10:00"));
+        batch.add(entry("PO-2", "CNC-01", "2017-03-01 10:00", "2017-03-01 11:00"));
+        batch.add(entry("PO-3", "CNC-02", "2017-03-01 08:00", "2017-03-01 12:00"));
+        dao.insertBatch(batch);
+
+        // PO-1 extended to exactly 10:00 touches PO-2 without overlapping it.
+        assertEquals(0, dao.countOverlapping("CNC-01", "PO-1", at("2017-03-01 08:00"), at("2017-03-01 10:00")));
+        assertEquals(1, dao.countOverlapping("CNC-01", "PO-1", at("2017-03-01 08:00"), at("2017-03-01 10:01")));
+        assertEquals(0, dao.countOverlapping("CNC-01", "PO-2", at("2017-03-01 10:00"), at("2017-03-01 12:00")));
     }
 
     @Test

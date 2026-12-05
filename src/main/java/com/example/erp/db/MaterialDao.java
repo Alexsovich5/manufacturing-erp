@@ -115,6 +115,22 @@ public class MaterialDao {
         return moves;
     }
 
+    /** Ids of the materials that have any ledger row for this order, in id order. */
+    public List<String> materialsMovedFor(String orderId) throws SQLException {
+        List<String> ids = new ArrayList<>();
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT DISTINCT material_id FROM inventory_movements WHERE order_id = ? "
+                + "ORDER BY material_id")) {
+            ps.setString(1, orderId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    ids.add(rs.getString(1));
+                }
+            }
+        }
+        return ids;
+    }
+
     /**
      * Quantity of a material still reserved for one order according to the ledger,
      * replayed in id order: reservations add, releases and issues subtract, and the

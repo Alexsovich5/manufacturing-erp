@@ -31,6 +31,26 @@ public class MachineDao {
         }
     }
 
+    /** The machine with this id, or {@code null}. */
+    public Machine find(String machineId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT machine_id, machine_type, capacity_per_hour, status FROM machines "
+                + "WHERE machine_id = ?")) {
+            ps.setString(1, machineId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return null;
+                }
+                Machine m = new Machine();
+                m.setMachineId(rs.getString("machine_id"));
+                m.setType(rs.getString("machine_type"));
+                m.setCapacityPerHour(rs.getInt("capacity_per_hour"));
+                m.setStatus(rs.getString("status"));
+                return m;
+            }
+        }
+    }
+
     /** Machines with status OPERATIONAL, ordered by id. */
     public List<Machine> findOperational() throws SQLException {
         List<Machine> machines = new ArrayList<>();

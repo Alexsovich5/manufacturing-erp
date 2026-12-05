@@ -141,6 +141,8 @@ public class ProductionScheduler {
                 return "No routing";
             case INSUFFICIENT_MATERIAL:
                 return "Insufficient materials";
+            case NO_BOM:
+                return "No bill of materials";
             default:
                 return reason.name();
         }

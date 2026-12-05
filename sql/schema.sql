@@ -32,7 +32,9 @@ CREATE TABLE machines (
 CREATE TABLE product_routing (
     product_id          VARCHAR2(20) PRIMARY KEY,
     machine_type        VARCHAR2(50) NOT NULL,
-    minutes_per_unit    NUMBER(6,2) NOT NULL
+    minutes_per_unit    NUMBER(6,2) NOT NULL,
+    bom_required        CHAR(1) DEFAULT 'Y' NOT NULL,
+    CONSTRAINT ck_routing_bom_required CHECK (bom_required IN ('Y', 'N'))
 );
 
 CREATE TABLE material_inventory (
