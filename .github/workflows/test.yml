@@ -26,8 +26,19 @@ jobs:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The Dockerfiles ADD Maven and H2 from archive.apache.org and
+      # repo1.maven.org, which sometimes answer 429 (rate limited) to
+      # shared CI runners. Retry the build with backoff; the downloads are
+      # checksum-verified, so a retry can't let a different file through.
       - name: Build the period images
-        run: docker compose build
+        run: |
+          for attempt in 1 2 3 4; do
+            docker compose build && exit 0
+            [ "$attempt" -lt 4 ] || break
+            echo "::warning::docker compose build failed (attempt $attempt), retrying in $((attempt * 20))s"
+            sleep $((attempt * 20))
+          done
+          exit 1
 
       # `make test` renders the compose config (checked by ComposePortsTest),
       # starts the H2 server as a dependency of the app service, and runs
