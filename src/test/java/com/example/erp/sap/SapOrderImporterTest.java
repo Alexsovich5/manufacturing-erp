@@ -1,6 +1,7 @@
 package com.example.erp.sap;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -16,8 +17,11 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.example.erp.db.MaterialDao;
 import com.example.erp.db.OrderDao;
 import com.example.erp.db.TestDatabase;
+import com.example.erp.inventory.InventoryManager;
+import com.example.erp.model.Material;
 import com.example.erp.model.ProductionOrder;
 
 public class SapOrderImporterTest {
@@ -157,6 +161,81 @@ public class SapOrderImporterTest {
         importer.importOrders("1000", day("20170301"), day("20170331"));
 
         assertEquals("IN_PROGRESS", new OrderDao(conn).findById("000001000001").getStatus());
+    }
+
+    private void stock(String materialId, int onHand) throws SQLException {
+        Material m = new Material();
+        m.setMaterialId(materialId);
+        m.setMaterialName(materialId);
+        m.setQuantityOnHand(onHand);
+        m.setReorderLevel(0);
+        new MaterialDao(conn).insert(m);
+    }
+
+    private int reserved(String materialId) throws SQLException {
+        return new MaterialDao(conn).find(materialId).getQuantityReserved();
+    }
+
+    /** Imports one REL order and books it as the scheduler would: SCHEDULED with stock reserved. */
+    private ListSource scheduledOrderWithReservations() throws Exception {
+        stock("RM-STEEL", 1000);
+        stock("RM-BOLT", 500);
+        ListSource source = new ListSource();
+        source.orders.add(sapOrder("000001000001", "REL", 100, 0));
+        new SapOrderImporter(conn, source).importOrders("1000", day("20170301"), day("20170331"));
+        new OrderDao(conn).updateStatus("000001000001", "SCHEDULED");
+        InventoryManager inventory = new InventoryManager(conn);
+        inventory.reserve("RM-STEEL", 200, "000001000001");
+        inventory.reserve("RM-BOLT", 400, "000001000001");
+        return source;
+    }
+
+    @Test
+    public void sapCompletionReleasesStockStillReservedForTheOrder() throws Exception {
+        ListSource source = scheduledOrderWithReservations();
+        // Part of the steel was issued to the order before SAP closed it.
+        new InventoryManager(conn).issue("RM-STEEL", 150, "000001000001");
+        stock("RM-OTHER", 50);
+        new InventoryManager(conn).reserve("RM-OTHER", 30, "000001000999");
+
+        source.orders.clear();
+        source.orders.add(sapOrder("000001000001", "TECO", 100, 100));
+        new SapOrderImporter(conn, source).importOrders("1000", day("20170301"), day("20170331"));
+
+        assertEquals("COMPLETED", new OrderDao(conn).findById("000001000001").getStatus());
+        assertEquals(0, reserved("RM-STEEL"));
+        assertEquals(850, new MaterialDao(conn).find("RM-STEEL").getQuantityOnHand());
+        assertEquals(0, reserved("RM-BOLT"));
+        assertEquals(500, new MaterialDao(conn).find("RM-BOLT").getAvailable());
+        assertEquals("another order's reservation is untouched", 30, reserved("RM-OTHER"));
+        assertTrue(new MaterialDao(conn).outstandingReservations("000001000001").isEmpty());
+    }
+
+    @Test
+    public void reimportOfCompletedOrderReleasesNothingTwice() throws Exception {
+        ListSource source = scheduledOrderWithReservations();
+        source.orders.clear();
+        source.orders.add(sapOrder("000001000001", "CNF", 100, 100));
+        SapOrderImporter importer = new SapOrderImporter(conn, source);
+        importer.importOrders("1000", day("20170301"), day("20170331"));
+        int movements = new MaterialDao(conn).findMovements("RM-STEEL").size();
+
+        importer.importOrders("1000", day("20170301"), day("20170331"));
+
+        assertEquals(movements, new MaterialDao(conn).findMovements("RM-STEEL").size());
+        assertEquals(0, reserved("RM-STEEL"));
+    }
+
+    @Test
+    public void sapProgressKeepsReservations() throws Exception {
+        ListSource source = scheduledOrderWithReservations();
+        source.orders.clear();
+        source.orders.add(sapOrder("000001000001", "PCNF", 100, 40));
+
+        new SapOrderImporter(conn, source).importOrders("1000", day("20170301"), day("20170331"));
+
+        assertEquals(200, reserved("RM-STEEL"));
+        assertEquals(400, reserved("RM-BOLT"));
     }
 
     @Test

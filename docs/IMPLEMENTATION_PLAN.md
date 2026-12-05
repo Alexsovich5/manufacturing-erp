@@ -663,3 +663,25 @@ no `@author`, dated or era comments, debug output or AI mentions; README Layout 
 ```
 Flag uninspected completed orders and guard planner overflow
 ```
+
+---
+
+## T17 — Stock left reserved by closed orders
+
+**Goal:** Close two paths that left material reserved with nothing able to consume it.
+
+**Found and changed**
+- *SAP completion kept reservations forever (major).* When SAP reported a locally `SCHEDULED`
+  order as `CNF` or `TECO`, the order became `COMPLETED` but whatever the scheduler had reserved
+  for it and nobody had issued stayed reserved. Nothing local releases it, so available stock
+  shrank with every closed order and later orders were skipped as `INSUFFICIENT_MATERIAL`.
+  `SapOrderImporter` now releases the order's outstanding ledger balance
+  (`MaterialDao.outstandingReservations`) when it imports the order as `COMPLETED`; issued stock
+  and other orders' reservations are untouched, and a repeat import writes nothing. Tests:
+  `SapOrderImporterTest` (three new cases).
+- *Issue against a mistyped order (minor).* `inventory issue --order <id>` accepted any id. A
+  typo took the quantity from free stock and left the real order's reservation in place. The
+  CLI now rejects an unknown order id with exit code 2 and writes nothing. Tests: `MainTest`
+  (two new cases).
+
+**Acceptance:** `make test`

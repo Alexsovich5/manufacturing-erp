@@ -3,8 +3,11 @@ package com.example.erp.sap;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Date;
+import java.util.Map;
 
+import com.example.erp.db.MaterialDao;
 import com.example.erp.db.OrderDao;
+import com.example.erp.inventory.InventoryManager;
 import com.example.erp.model.ProductionOrder;
 
 /**
@@ -16,12 +19,17 @@ public class SapOrderImporter {
     static final int DEFAULT_PRIORITY = 5;
     private static final String OPEN = "OPEN";
     private static final String SCHEDULED = "SCHEDULED";
+    private static final String COMPLETED = "COMPLETED";
 
     private final OrderDao orders;
+    private final MaterialDao materials;
+    private final InventoryManager inventory;
     private final SapOrderSource source;
 
     public SapOrderImporter(Connection conn, SapOrderSource source) {
         this.orders = new OrderDao(conn);
+        this.materials = new MaterialDao(conn);
+        this.inventory = new InventoryManager(conn);
         this.source = source;
     }
 
@@ -32,6 +40,11 @@ public class SapOrderImporter {
      * <p>Planning data owned locally survives a re-import: an existing order keeps its
      * priority, and an order already SCHEDULED stays SCHEDULED while SAP still reports it
      * as OPEN, so the scheduler does not book and reserve materials for it a second time.
+     *
+     * <p>When SAP reports an order COMPLETED (CNF or TECO), any stock still reserved for it
+     * in the local ledger is released back to available stock: SAP closes the order's
+     * component reservations at that point, and nothing local would ever consume or release
+     * them otherwise. Stock already issued to the order is not touched.
      *
      * @return the number of orders upserted
      */
@@ -47,9 +60,18 @@ public class SapOrderImporter {
                 }
             }
             orders.upsert(order);
+            if (existing != null && COMPLETED.equals(order.getStatus())) {
+                releaseOutstanding(order.getOrderId());
+            }
             n++;
         }
         return n;
+    }
+
+    private void releaseOutstanding(String orderId) throws SQLException {
+        for (Map.Entry<String, Integer> held : materials.outstandingReservations(orderId).entrySet()) {
+            inventory.release(held.getKey(), held.getValue(), orderId);
+        }
     }
 
     static ProductionOrder toLocal(SapProductionOrder sap) {

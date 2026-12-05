@@ -266,6 +266,31 @@ public class MainTest {
     }
 
     @Test
+    public void inventoryIssueForUnknownOrderIsDataErrorAndCommitsNothing() throws Exception {
+        prepare();
+        int before = queryInt("SELECT quantity_available FROM material_inventory WHERE material_id = 'RM-STEEL'");
+        int movements = queryInt("SELECT COUNT(*) FROM inventory_movements");
+
+        assertEquals(2, run("inventory", "issue", "RM-STEEL", "10", "--order", "NO-SUCH-ORDER"));
+        assertTrue(err, err.contains("Unknown order: NO-SUCH-ORDER"));
+        assertEquals(before,
+                queryInt("SELECT quantity_available FROM material_inventory WHERE material_id = 'RM-STEEL'"));
+        assertEquals(movements, queryInt("SELECT COUNT(*) FROM inventory_movements"));
+    }
+
+    @Test
+    public void inventoryIssueForImportedOrderConsumesItsReservation() throws Exception {
+        prepare();
+        assertEquals(err, 0, run("import-sap", "--plant", "1000", "--from", "2017-03-01", "--to", "2017-03-31"));
+        assertEquals(err, 0, run("schedule", "--from", "2017-03-01", "--to", "2017-03-31"));
+        int reserved = queryInt("SELECT quantity_reserved FROM material_inventory WHERE material_id = 'RM-STEEL'");
+
+        assertEquals(err, 0, run("inventory", "issue", "RM-STEEL", "100", "--order", "000001000101"));
+        assertEquals(reserved - 100,
+                queryInt("SELECT quantity_reserved FROM material_inventory WHERE material_id = 'RM-STEEL'"));
+    }
+
+    @Test
     public void inventoryBelowReorderListsShortMaterial() throws Exception {
         prepare();
         assertEquals(err, 0, run("inventory", "below-reorder"));

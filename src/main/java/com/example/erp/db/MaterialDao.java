@@ -7,7 +7,9 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import com.example.erp.model.InventoryMovement;
 import com.example.erp.model.Material;
@@ -138,6 +140,33 @@ public class MaterialDao {
             }
         }
         return balance;
+    }
+
+    /**
+     * Stock still reserved for one order, per material, by material id: the
+     * {@link #reservedFor} balance of every material the order has movements for.
+     * Materials with nothing left reserved are absent.
+     */
+    public Map<String, Integer> outstandingReservations(String orderId) throws SQLException {
+        Map<String, Integer> outstanding = new LinkedHashMap<>();
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT DISTINCT material_id FROM inventory_movements "
+                + "WHERE order_id = ? AND movement_type = 'RESERVE' ORDER BY material_id")) {
+            ps.setString(1, orderId);
+            try (ResultSet rs = ps.executeQuery()) {
+                List<String> ids = new ArrayList<>();
+                while (rs.next()) {
+                    ids.add(rs.getString(1));
+                }
+                for (String materialId : ids) {
+                    int balance = reservedFor(materialId, orderId);
+                    if (balance > 0) {
+                        outstanding.put(materialId, balance);
+                    }
+                }
+            }
+        }
+        return outstanding;
     }
 
     private Material findOne(String sql, String materialId) throws SQLException {

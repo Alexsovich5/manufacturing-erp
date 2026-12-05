@@ -24,6 +24,7 @@ import com.example.erp.config.AppConfig;
 import com.example.erp.config.Redaction;
 import com.example.erp.db.Database;
 import com.example.erp.db.MaterialDao;
+import com.example.erp.db.OrderDao;
 import com.example.erp.db.SchemaLoader;
 import com.example.erp.inventory.InventoryManager;
 import com.example.erp.model.Material;
@@ -294,6 +295,11 @@ public class Main {
                             inventory.receive(material, qty);
                             out.println("Received " + qty + " of " + material);
                         } else {
+                            if (order != null && new OrderDao(conn).findById(order) == null) {
+                                // A mistyped id would take the stock from free stock and
+                                // leave the real order's reservation in place.
+                                throw new IllegalArgumentException("Unknown order: " + order);
+                            }
                             inventory.issue(material, qty, order);
                             out.println("Issued " + qty + " of " + material
                                     + (order == null ? "" : " for order " + order));
