@@ -32,17 +32,32 @@ local stand-ins (see "Simulated/mocked integrations").
    `sql/`, so the jar works from any working directory.
 2. **Configuration** (`config/application.properties`) — JDBC URL/user/password with
    `${ENV_VAR}` substitution, SAP fixture location, simulated SAP system/client (printed in
-   the report header), quality threshold; overridable via `-D` system properties. Connection
+   the report header), quality threshold, scheduling time zone and planning limit
+   (`schedule.timezone`, `schedule.max.days`, both optional); overridable via `-D` system properties. Connection
    errors and CLI error messages never contain the password or credentials embedded in the
    JDBC URL (`Redaction`).
 3. **Production scheduler** — loads OPEN orders due in a date window, sorts by priority
-   (desc) then due date (asc), picks the operational machine of the routed machine type
-   that becomes free earliest, computes duration from routing (`minutes_per_unit`),
-   checks and reserves materials from the bill of materials, persists schedule rows and
-   marks orders `SCHEDULED` in one transaction. Orders that cannot be placed are returned
-   with a reason (`NO_MACHINE`, `NO_ROUTING`, `INSUFFICIENT_MATERIAL`). A material need that
-   does not fit in an `int` counts as `INSUFFICIENT_MATERIAL`; a negative order quantity or
-   BOM quantity per unit fails the command instead of being planned.
+   (desc) then due date (asc) and places each order whole or not at all. Every step of
+   the product routing (in `step_no` order) goes to the operational machine of the step's
+   machine type that finishes it earliest, starting no earlier than the horizon start, the
+   end of the previous step and the end of the machine's latest booking. Run time is
+   `ceil(quantity × minutes_per_unit)` working minutes, preceded by `ceil(setup_minutes)` when
+   the machine last ran a different product (or nothing) and the quantity is not zero.
+   Working time comes from the machine calendar (`MachineCalendar`): its weekly
+   `machine_shifts` windows in `schedule.timezone`, minus its `machine_downtime` windows; a
+   machine without shift rows works around the clock. A run pauses whenever working time
+   ends and resumes at the next working instant; a setup is never split. Ties go to the
+   lower machine id. The scheduler checks and reserves materials from the bill of
+   materials, persists one schedule row per contiguous SETUP or RUN segment and marks
+   orders `SCHEDULED` in one transaction. Orders that cannot be placed are returned with a
+   reason (`NO_MACHINE`, `NO_ROUTING`, `INSUFFICIENT_MATERIAL`, or `NO_CAPACITY` when a step
+   cannot end within `schedule.max.days` of the horizon start, default 90); placed orders
+   that end after the midnight following their due date are reported as late. A material
+   need that does not fit in an `int` counts as `INSUFFICIENT_MATERIAL`; a negative order
+   quantity, BOM quantity per unit, setup or run time fails the command instead of being
+   planned. Work is only appended after a machine's latest booking (no back-filling), so a
+   re-run queues behind existing rows, and the last scheduled product per machine carries
+   over to decide the next setup.
 4. **Inventory manager** — receive, issue, reserve and release stock; every change writes
    an `inventory_movements` row; available = on-hand − reserved; list of materials at or
    below reorder level; rejects negative stock.
@@ -93,7 +108,7 @@ local stand-ins (see "Simulated/mocked integrations").
 | Periodic scheduler daemon (`scheduler.interval.minutes`) | One-shot CLI run; cron can call it. Key removed from config. |
 | SAP host connectivity (`sap.host`) | No SAP connection exists; key removed from config. `sap.system`/`sap.client` are kept only as labels for the report header. |
 | Business-impact figures (scheduling %, stockout %, reporting-time %) | Unmeasured claims; not carried over. |
-| Multi-plant capacity calendars, shifts, setup times, finite-capacity optimisation | Beyond a solo core; scheduling is greedy, 24h machine availability. |
+| Multi-plant capacity calendars, setup matrices, finite-capacity optimisation | Beyond a solo core; scheduling is greedy with machine shift calendars, downtime, product-change setups and multi-step routings, one time zone for all calendars. |
 
 ## Architecture
 
@@ -148,11 +163,13 @@ KpiService), `cli` (Main).
 |---|---|
 | `production_orders` | `order_id VARCHAR2(20) PK`, `product_id`, `plant VARCHAR2(4)`, `quantity NUMBER(10)`, `confirmed_qty NUMBER(10) DEFAULT 0`, `priority NUMBER(2) DEFAULT 5`, `status VARCHAR2(20) DEFAULT 'OPEN'` (OPEN, SCHEDULED, IN_PROGRESS, COMPLETED), `due_date DATE`, `source VARCHAR2(10) DEFAULT 'LOCAL'` (LOCAL, SAP), `created_at`, `updated_at` |
 | `machines` | as existing (`machine_id`, `machine_type`, `capacity_per_hour`, `status`, `location`, `last_maintenance`) |
-| `product_routing` | `product_id PK`, `machine_type`, `minutes_per_unit NUMBER(6,2)` |
+| `product_routing` | `(product_id, step_no) PK`, `step_no NUMBER(3) DEFAULT 1`, `machine_type`, `setup_minutes NUMBER(6,2) DEFAULT 0`, `minutes_per_unit NUMBER(6,2)` |
+| `machine_shifts` | `(machine_id, day_of_week, start_minute) PK`, `machine_id FK`, `day_of_week NUMBER(1)` (1 = Monday … 7 = Sunday), `start_minute`, `end_minute NUMBER(4)` (minutes from midnight in `schedule.timezone`, `0 <= start < end <= 1440`; a night shift is two rows) |
+| `machine_downtime` | `downtime_id NUMBER(19) PK` (from `seq_downtime`), `machine_id FK`, `start_time`, `end_time` (after start), `reason VARCHAR2(100)` |
 | `bill_of_materials` | `(product_id, material_id) PK`, `qty_per_unit NUMBER(10,3)` |
 | `material_inventory` | existing columns + `quantity_reserved NUMBER(10) DEFAULT 0` |
 | `inventory_movements` | `movement_id NUMBER(19) PK` (from `seq_movement`), `material_id FK`, `movement_type` (RECEIPT, ISSUE, RESERVE, RELEASE), `quantity`, `order_id NULL`, `created_at` |
-| `production_schedule` | `schedule_id NUMBER(19) PK` (from `seq_schedule`), `order_id FK`, `machine_id FK`, `start_time`, `end_time`, `status` |
+| `production_schedule` | `schedule_id NUMBER(19) PK` (from `seq_schedule`), `order_id FK`, `machine_id FK`, `step_no NUMBER(3) DEFAULT 1`, `segment_type` (SETUP, RUN), `start_time`, `end_time`, `status`; one row per contiguous segment |
 | `quality_checks` | `check_id NUMBER(19) PK` (from `seq_quality_check`), `order_id FK`, `inspector_id`, `check_type`, `result` (PASS/FAIL), `defects_found`, `notes CLOB`, `checked_at` |
 
 IDs come from `SELECT seq_x.NEXTVAL FROM dual` in the DAO (valid in Oracle and H2). The
@@ -162,9 +179,9 @@ explicit IDs before a batch insert (`ScheduleDao.insertBatch`, movement rows), w
 `getGeneratedKeys` does not reliably return for JDBC batches. Existing indexes are kept.
 
 `sql/drop.sql` drops, in reverse FK order, `quality_checks`, `production_schedule`,
-`inventory_movements`, `bill_of_materials`, `product_routing`, `material_inventory`,
-`machines`, `production_orders` with `DROP TABLE t CASCADE CONSTRAINTS`, then the three
-sequences with `DROP SEQUENCE`. Oracle has no `IF EXISTS`, so `SchemaLoader` runs this
+`inventory_movements`, `bill_of_materials`, `product_routing`, `machine_downtime`,
+`machine_shifts`, `material_inventory`, `machines`, `production_orders` with
+`DROP TABLE t CASCADE CONSTRAINTS`, then the four sequences with `DROP SEQUENCE`. Oracle has no `IF EXISTS`, so `SchemaLoader` runs this
 script with "object not found" errors ignored (H2 codes 42102/90036, Oracle ORA-00942/
 ORA-02289); every other error still fails.
 

@@ -156,8 +156,29 @@ public class AppConfigTest {
         assertEquals("100", cfg.get("sap.client"));
         assertEquals("DEV", cfg.get("sap.system"));
         assertEquals(new BigDecimal("95"), cfg.getDecimal("quality.check.threshold"));
+        assertEquals("UTC", cfg.get("schedule.timezone"));
+        assertEquals(90, cfg.getInt("schedule.max.days"));
         assertEquals("absent", cfg.get("db.driver", "absent"));
         assertEquals("absent", cfg.get("sap.host", "absent"));
         assertEquals("absent", cfg.get("scheduler.interval.minutes", "absent"));
+    }
+
+    @Test
+    public void intWithDefaultFallsBackOnlyWhenTheKeyIsMissing() throws Exception {
+        Properties overrides = new Properties();
+        overrides.setProperty("schedule.max.days", "14");
+        AppConfig cfg = AppConfig.load(Paths.get("config/application.properties"),
+                Collections.<String, String>emptyMap(), overrides);
+
+        assertEquals(14, cfg.getInt("schedule.max.days", 90));
+        assertEquals(7, cfg.getInt("no.such.key", 7));
+        overrides.setProperty("schedule.max.days", "soon");
+        try {
+            AppConfig.load(Paths.get("config/application.properties"), Collections.<String, String>emptyMap(),
+                    overrides).getInt("schedule.max.days", 90);
+            fail("expected ConfigException");
+        } catch (ConfigException e) {
+            assertTrue(e.getMessage().contains("schedule.max.days"));
+        }
     }
 }

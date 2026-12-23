@@ -18,13 +18,20 @@ Personal project built on the 2017-era stack (Java 8, Maven 3.5, H2 in Oracle mo
   errors never print the database password or credentials embedded in the JDBC URL —
   `config/application.properties`, `AppConfig.java`, `Redaction.java`, `Database.java`;
   tested in `AppConfigTest.java`, `RedactionTest.java`, `DatabaseTest.java` and `MainTest.java`.
-- Production scheduler: open orders due in a window are sorted by priority then due date,
-  placed on the earliest-free operational machine of the routed type, sized from the
-  routing, checked and reserved against the bill of materials, and committed in one
-  transaction; unplaceable orders are returned with `NO_MACHINE`, `NO_ROUTING` or
-  `INSUFFICIENT_MATERIAL` (also when a material need exceeds the `int` range), and negative
-  order or BOM quantities fail the command — `SchedulePlanner.java`, `ProductionScheduler.java`; tested in
-  `SchedulePlannerTest.java` and `ProductionSchedulerTest.java`.
+- Production scheduler: open orders due in a window are sorted by priority then due date;
+  each step of the product's routing goes to the operational machine of its type that
+  finishes it earliest on that machine's calendar (weekly shift windows minus downtime
+  windows; no shifts means around the clock). A run pauses at a shift end or downtime and
+  resumes in the next working window; a setup is charged, never split, when the machine
+  last ran a different product; later steps wait for earlier ones. Orders are checked and
+  reserved against the bill of materials and committed in one transaction, with one schedule
+  row per setup or run segment. Unplaceable orders are returned with `NO_MACHINE`,
+  `NO_ROUTING`, `INSUFFICIENT_MATERIAL` (also when a material need exceeds the `int` range)
+  or `NO_CAPACITY` (a step cannot end within `schedule.max.days`), orders finishing after
+  their due date are listed as late, and negative order, BOM, setup or run quantities fail
+  the command — `MachineCalendar.java`, `SchedulePlanner.java`, `ProductionScheduler.java`;
+  tested in `MachineCalendarTest.java`, `SchedulePlannerTest.java`,
+  `SchedulePlannerCalendarTest.java` and `ProductionSchedulerTest.java`.
 - Inventory manager: receive, issue, reserve and release stock, each writing a ledger row;
   available stock is on-hand minus reserved; negative stock and on-hand overflow are rejected;
   materials at or below reorder level are listed — `InventoryManager.java`; tested in
@@ -71,9 +78,12 @@ Personal project built on the 2017-era stack (Java 8, Maven 3.5, H2 in Oracle mo
 - No real-time inventory tracking; stock changes only through batch CLI commands.
 - No graphical dashboard or web UI; the KPI summary is text or CSV only.
 - No scheduler daemon; scheduling is a one-shot CLI command.
-- Scheduling is greedy (priority, then due date, earliest-free machine), assumes machines run
-  24 hours a day with no shifts, setup times, maintenance windows or multi-plant capacity
-  calendars, and uses one routing step per product.
+- Scheduling is greedy (priority, then due date, earliest-finishing machine per step) with
+  no backtracking: work is only appended after a machine's latest booking, earlier gaps are
+  not back-filled, and steps do not overlap (no transfer batches). Setup time depends only
+  on whether the product changes (no setup matrix), there are no labour or tooling
+  constraints, and one `schedule.timezone` applies to every shift calendar (no multi-plant
+  calendars). Holidays are entered as downtime.
 - Single-user CLI with no authentication and no concurrency control beyond one database
   transaction per command.
 - The H2 TCP server is lab software: it accepts any client on the compose network, creates a
@@ -155,6 +165,7 @@ src/
               Redaction.java
             db/
               BomDao.java
+              CalendarDao.java
               Database.java
               MachineDao.java
               MaterialDao.java
@@ -169,6 +180,7 @@ src/
               InventoryManager.java
             model/
               BomLine.java
+              Downtime.java
               InventoryMovement.java
               Machine.java
               Material.java
@@ -176,6 +188,7 @@ src/
               QualityCheck.java
               Routing.java
               ScheduleEntry.java
+              ShiftWindow.java
             quality/
               ComplianceReport.java
               QualityControl.java
@@ -190,7 +203,9 @@ src/
               SapProductionOrder.java
               SapStatus.java
             schedule/
+              MachineCalendar.java
               PlannedEntry.java
+              PlannedSegment.java
               ProductionScheduler.java
               SchedulePlanner.java
               ScheduleResult.java
@@ -234,7 +249,9 @@ src/
               FakeSapGatewayTest.java
               SapOrderImporterTest.java
             schedule/
+              MachineCalendarTest.java
               ProductionSchedulerTest.java
+              SchedulePlannerCalendarTest.java
               SchedulePlannerTest.java
     resources/
       report/
