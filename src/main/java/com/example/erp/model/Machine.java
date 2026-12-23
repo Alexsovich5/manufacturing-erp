@@ -5,6 +5,8 @@ import java.util.Date;
 /**
  * A work centre machine. {@code nextAvailable} starts at the epoch so a machine with no
  * scheduled work is free immediately and can always be compared by availability.
+ * {@code lastProductId} is the product of its latest scheduled work, or null when it has
+ * none; the planner charges setup time when the next product differs.
  */
 public class Machine {
 
@@ -13,6 +15,7 @@ public class Machine {
     private int capacityPerHour;
     private String status;
     private Date nextAvailable = new Date(0L);
+    private String lastProductId;
 
     public String getMachineId() {
         return machineId;
@@ -52,5 +55,13 @@ public class Machine {
 
     public void setNextAvailable(Date nextAvailable) {
         this.nextAvailable = nextAvailable;
+    }
+
+    public String getLastProductId() {
+        return lastProductId;
+    }
+
+    public void setLastProductId(String lastProductId) {
+        this.lastProductId = lastProductId;
     }
 }

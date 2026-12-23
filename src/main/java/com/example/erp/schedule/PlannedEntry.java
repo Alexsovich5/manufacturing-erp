@@ -1,44 +1,52 @@
 package com.example.erp.schedule;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
- * The planner's decision for one order: either a machine and time window together with
- * the material quantities it consumes, or the reason it was skipped.
+ * The planner's decision for one order: either the machine time booked for each of its
+ * routing steps together with the material quantities it consumes, or the reason it was
+ * skipped.
  */
 public final class PlannedEntry {
 
     private final String orderId;
-    private final String machineId;
-    private final Date startTime;
-    private final Date endTime;
+    private final List<PlannedSegment> segments;
     private final Map<String, Integer> materialNeeds;
+    private final boolean late;
     private final SkipReason skipReason;
 
-    private PlannedEntry(String orderId, String machineId, Date startTime, Date endTime,
-            Map<String, Integer> materialNeeds, SkipReason skipReason) {
+    private PlannedEntry(String orderId, List<PlannedSegment> segments,
+            Map<String, Integer> materialNeeds, boolean late, SkipReason skipReason) {
         this.orderId = orderId;
-        this.machineId = machineId;
-        this.startTime = startTime;
-        this.endTime = endTime;
+        this.segments = segments;
         this.materialNeeds = materialNeeds;
+        this.late = late;
         this.skipReason = skipReason;
     }
 
-    public static PlannedEntry scheduled(String orderId, String machineId, Date startTime,
-            Date endTime, Map<String, Integer> materialNeeds) {
-        return new PlannedEntry(orderId, machineId, new Date(startTime.getTime()),
-                new Date(endTime.getTime()),
+    /**
+     * @param segments the bookings in time order; at least one
+     * @param late whether the last step ends after the order's due date
+     */
+    public static PlannedEntry scheduled(String orderId, List<PlannedSegment> segments,
+            Map<String, Integer> materialNeeds, boolean late) {
+        if (segments.isEmpty()) {
+            throw new IllegalArgumentException("A scheduled order needs at least one segment: " + orderId);
+        }
+        return new PlannedEntry(orderId,
+                Collections.unmodifiableList(new ArrayList<PlannedSegment>(segments)),
                 Collections.unmodifiableMap(new LinkedHashMap<String, Integer>(materialNeeds)),
-                null);
+                late, null);
     }
 
     public static PlannedEntry skipped(String orderId, SkipReason reason) {
-        return new PlannedEntry(orderId, null, null, null,
-                Collections.<String, Integer>emptyMap(), reason);
+        return new PlannedEntry(orderId, Collections.<PlannedSegment>emptyList(),
+                Collections.<String, Integer>emptyMap(), false, reason);
     }
 
     public boolean isScheduled() {
@@ -49,19 +57,29 @@ public final class PlannedEntry {
         return orderId;
     }
 
-    /** Machine the order runs on; null when skipped. */
+    /** Booked machine time in time order; empty when skipped. */
+    public List<PlannedSegment> getSegments() {
+        return segments;
+    }
+
+    /** Machine of the first routing step; null when skipped. */
     public String getMachineId() {
-        return machineId;
+        return segments.isEmpty() ? null : segments.get(0).getMachineId();
     }
 
-    /** Start of the run; null when skipped. */
+    /** Start of the first segment; null when skipped. */
     public Date getStartTime() {
-        return startTime == null ? null : new Date(startTime.getTime());
+        return segments.isEmpty() ? null : segments.get(0).getStartTime();
     }
 
-    /** End of the run; null when skipped. */
+    /** End of the last segment, when the order is finished; null when skipped. */
     public Date getEndTime() {
-        return endTime == null ? null : new Date(endTime.getTime());
+        return segments.isEmpty() ? null : segments.get(segments.size() - 1).getEndTime();
+    }
+
+    /** Whether the order finishes after the end of its due date; false when skipped. */
+    public boolean isLate() {
+        return late;
     }
 
     /** Material id to whole units consumed; empty when skipped. */

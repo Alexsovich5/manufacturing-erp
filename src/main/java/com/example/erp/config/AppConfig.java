@@ -74,6 +74,11 @@ public final class AppConfig {
         }
     }
 
+    /** The integer value of a key, or {@code defaultValue} when it is not set. */
+    public int getInt(String key, int defaultValue) {
+        return lookup(key) == null ? defaultValue : getInt(key);
+    }
+
     public BigDecimal getDecimal(String key) {
         String value = get(key);
         try {

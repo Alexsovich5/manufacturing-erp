@@ -92,7 +92,7 @@ public class ProductionOrder {
         this.source = source;
     }
 
-    /** Machine type from the product routing; not stored on the order row. */
+    /** Machine type of the first step of the product routing; not stored on the order row. */
     public String getRequiredMachineType() {
         return requiredMachineType;
     }

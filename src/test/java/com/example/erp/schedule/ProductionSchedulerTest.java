@@ -21,6 +21,7 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Properties;
+import java.util.TimeZone;
 
 import org.junit.After;
 import org.junit.Before;
@@ -29,7 +30,9 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import com.example.erp.config.AppConfig;
+import com.example.erp.config.ConfigException;
 import com.example.erp.db.BomDao;
+import com.example.erp.db.CalendarDao;
 import com.example.erp.db.MachineDao;
 import com.example.erp.db.MaterialDao;
 import com.example.erp.db.OrderDao;
@@ -37,12 +40,14 @@ import com.example.erp.db.RoutingDao;
 import com.example.erp.db.ScheduleDao;
 import com.example.erp.db.TestDatabase;
 import com.example.erp.model.BomLine;
+import com.example.erp.model.Downtime;
 import com.example.erp.model.InventoryMovement;
 import com.example.erp.model.Machine;
 import com.example.erp.model.Material;
 import com.example.erp.model.ProductionOrder;
 import com.example.erp.model.Routing;
 import com.example.erp.model.ScheduleEntry;
+import com.example.erp.model.ShiftWindow;
 
 public class ProductionSchedulerTest {
 
@@ -300,5 +305,134 @@ public class ProductionSchedulerTest {
         assertEquals(160, stock("RM-STEEL").getQuantityReserved());
         assertEquals(4, count("SELECT COUNT(*) FROM inventory_movements"));
         assertEquals("SCHEDULED", status("PO-F"));
+    }
+
+    // ---- calendars, setups and segments ----
+
+    /** A scheduler whose shifts are in the JVM zone, like the test dates, plus extra properties. */
+    private ProductionScheduler scheduler(String extraProperties) throws IOException {
+        File props = tmp.newFile();
+        String text = "quality.check.threshold=95\n"
+                + "schedule.timezone=" + TimeZone.getDefault().getID() + "\n" + extraProperties;
+        Files.write(props.toPath(), text.getBytes(StandardCharsets.UTF_8));
+        return new ProductionScheduler(conn,
+                AppConfig.load(props.toPath(), Collections.<String, String>emptyMap(), new Properties()));
+    }
+
+    private void execute(String sql) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.executeUpdate();
+        }
+    }
+
+    /** "order step TYPE machine start-end" per schedule row, in time order. */
+    private List<String> rows() throws SQLException {
+        List<String> rows = new ArrayList<>();
+        SimpleDateFormat f = new SimpleDateFormat("MM-dd HH:mm");
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT order_id, step_no, segment_type, machine_id, start_time, end_time "
+                + "FROM production_schedule ORDER BY start_time, schedule_id");
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                rows.add(rs.getString(1) + " " + rs.getInt(2) + " " + rs.getString(3) + " " + rs.getString(4)
+                        + " " + f.format(rs.getTimestamp(5)) + "-" + f.format(rs.getTimestamp(6)));
+            }
+        }
+        return rows;
+    }
+
+    @Test
+    public void shiftsAndSetupTimesArePersistedAsSegments() throws Exception {
+        execute("UPDATE product_routing SET setup_minutes = 15 WHERE product_id = 'FG-100'");
+        CalendarDao calendar = new CalendarDao(conn);
+        for (int day = 1; day <= 7; day++) {
+            calendar.insertShift(new ShiftWindow("CNC-01", day, 360, 480)); // 06:00-08:00
+        }
+        conn.commit();
+
+        ScheduleResult result = runMarch(scheduler(""));
+
+        // PO-A: 15 min setup + 60 min run. PO-B is the same product: no setup, 45 min
+        // until the shift ends, 15 min the next morning.
+        assertEquals(java.util.Arrays.asList(
+                "PO-A 1 SETUP CNC-01 03-01 06:00-03-01 06:15",
+                "PO-A 1 RUN CNC-01 03-01 06:15-03-01 07:15",
+                "PO-B 1 RUN CNC-01 03-01 07:15-03-01 08:00",
+                "PO-B 1 RUN CNC-01 03-02 06:00-03-02 06:15"), rows());
+        assertEquals(4, result.getScheduled().size());
+        assertEquals(java.util.Arrays.asList("PO-A", "PO-B"), result.getScheduledOrders());
+        assertEquals("SCHEDULED", status("PO-A"));
+        assertEquals("SCHEDULED", status("PO-B"));
+        assertEquals(160, stock("RM-STEEL").getQuantityReserved());
+        assertTrue(result.getLate().isEmpty());
+    }
+
+    @Test
+    public void rerunSkipsSetupWhenTheMachineLastRanTheSameProduct() throws Exception {
+        runMarch(scheduler());
+        execute("UPDATE product_routing SET setup_minutes = 15 WHERE product_id = 'FG-100'");
+        execute("UPDATE product_routing SET setup_minutes = 10 WHERE product_id = 'FG-400'");
+        execute("UPDATE material_inventory SET quantity_available = quantity_available + 20 "
+                + "WHERE material_id = 'RM-BOLT'");
+        new OrderDao(conn).upsert(order("PO-F", "FG-100", 20, 9, "2017-03-20", "OPEN"));
+        new OrderDao(conn).upsert(order("PO-G", "FG-400", 20, 1, "2017-03-20", "OPEN"));
+        conn.commit();
+
+        runMarch(scheduler(""));
+
+        // CNC-01 last ran FG-100 (PO-B, until 02:00), so PO-F needs no setup; PO-G does.
+        List<String> rows = rows();
+        assertEquals(java.util.Arrays.asList(
+                "PO-F 1 RUN CNC-01 03-01 02:00-03-01 02:30",
+                "PO-G 1 SETUP CNC-01 03-01 02:30-03-01 02:40",
+                "PO-G 1 RUN CNC-01 03-01 02:40-03-01 03:40"), rows.subList(2, rows.size()));
+    }
+
+    @Test
+    public void downtimeSplitsRunsAndLateOrdersAreReported() throws Exception {
+        new CalendarDao(conn).insertDowntime(new Downtime("CNC-01", at("2017-03-01 00:00"),
+                at("2017-03-06 00:00"), "Overhaul"));
+        new CalendarDao(conn).insertDowntime(new Downtime("CNC-01", at("2017-03-06 00:30"),
+                at("2017-03-06 01:30"), "Inspection"));
+        conn.commit();
+
+        ScheduleResult result = runMarch(scheduler(""));
+
+        assertEquals(java.util.Arrays.asList(
+                "PO-A 1 RUN CNC-01 03-06 00:00-03-06 00:30",
+                "PO-A 1 RUN CNC-01 03-06 01:30-03-06 02:00",
+                "PO-B 1 RUN CNC-01 03-06 02:00-03-06 03:00"), rows());
+        // PO-A was due 2017-03-05; PO-B is due 2017-03-06 and finishes that day.
+        assertEquals(Collections.singletonList("PO-A"), result.getLate());
+    }
+
+    @Test
+    public void ordersBeyondTheConfiguredLimitAreSkippedWithoutReservations() throws Exception {
+        new CalendarDao(conn).insertDowntime(new Downtime("CNC-01", at("2017-03-01 00:00"),
+                at("2017-03-03 00:00"), "Overhaul"));
+        conn.commit();
+
+        ScheduleResult result = runMarch(scheduler("schedule.max.days=2\n"));
+
+        assertTrue(result.getScheduled().isEmpty());
+        assertEquals(SkipReason.NO_CAPACITY, result.getSkipped().get("PO-A"));
+        assertEquals(SkipReason.NO_CAPACITY, result.getSkipped().get("PO-B"));
+        assertEquals(0, stock("RM-STEEL").getQuantityReserved());
+        assertEquals("OPEN", status("PO-A"));
+    }
+
+    @Test
+    public void invalidSchedulingConfigurationFailsBeforeAnyWrite() throws Exception {
+        for (String bad : new String[] {"schedule.timezone=Mars/Olympus\n", "schedule.max.days=0\n",
+                "schedule.max.days=many\n"}) {
+            try {
+                runMarch(scheduler(bad));
+                fail("accepted " + bad);
+            } catch (ConfigException expected) {
+                assertTrue(expected.getMessage(), expected.getMessage().contains("schedule."));
+            }
+        }
+        assertEquals(0, count("SELECT COUNT(*) FROM production_schedule"));
+        assertEquals("OPEN", status("PO-A"));
     }
 }

@@ -21,7 +21,8 @@ public class OrderDao {
     private static final String SELECT_COLUMNS =
             "SELECT o.order_id, o.product_id, o.plant, o.quantity, o.confirmed_qty, o.priority, "
             + "o.status, o.due_date, o.source, r.machine_type "
-            + "FROM production_orders o LEFT JOIN product_routing r ON r.product_id = o.product_id ";
+            + "FROM production_orders o LEFT JOIN product_routing r ON r.product_id = o.product_id "
+            + "AND r.step_no = (SELECT MIN(f.step_no) FROM product_routing f WHERE f.product_id = o.product_id) ";
 
     private static final String UPDATE_SQL =
             "UPDATE production_orders SET product_id = ?, plant = ?, quantity = ?, confirmed_qty = ?, "

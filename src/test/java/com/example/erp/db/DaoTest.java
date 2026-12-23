@@ -22,6 +22,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import com.example.erp.model.BomLine;
+import com.example.erp.model.Downtime;
 import com.example.erp.model.InventoryMovement;
 import com.example.erp.model.Machine;
 import com.example.erp.model.Material;
@@ -29,6 +30,7 @@ import com.example.erp.model.ProductionOrder;
 import com.example.erp.model.QualityCheck;
 import com.example.erp.model.Routing;
 import com.example.erp.model.ScheduleEntry;
+import com.example.erp.model.ShiftWindow;
 
 public class DaoTest {
 
@@ -167,6 +169,19 @@ public class DaoTest {
     }
 
     @Test
+    public void multiStepRoutingStillYieldsOneOrderWithTheFirstStepsMachineType() throws SQLException {
+        RoutingDao routings = new RoutingDao(conn);
+        routings.insert(new Routing("FG-100", 20, "PRESS", BigDecimal.ZERO, new BigDecimal("1")));
+        routings.insert(new Routing("FG-100", 10, "CNC", BigDecimal.ZERO, new BigDecimal("1")));
+        new OrderDao(conn).upsert(order("PO-1", "OPEN", "2017-03-10", 5));
+
+        List<ProductionOrder> found = new OrderDao(conn).findOpenDueBetween(day("2017-03-01"), day("2017-03-31"));
+        assertEquals(1, found.size());
+        assertEquals("CNC", found.get(0).getRequiredMachineType());
+        assertEquals("CNC", new OrderDao(conn).findById("PO-1").getRequiredMachineType());
+    }
+
+    @Test
     public void updateStatusChangesOnlyTheNamedOrder() throws SQLException {
         OrderDao dao = new OrderDao(conn);
         dao.upsert(order("PO-1", "OPEN", "2017-03-10", 5));
@@ -227,17 +242,80 @@ public class DaoTest {
     public void routingInsertAndFindRoundTrip() throws SQLException {
         RoutingDao dao = new RoutingDao(conn);
         dao.insert(new Routing("FG-100", "CNC", new BigDecimal("1.50")));
-        dao.insert(new Routing("FG-200", "PRESS", new BigDecimal("0.25")));
+        dao.insert(new Routing("FG-200", 2, "PRESS", new BigDecimal("20"), new BigDecimal("0.25")));
+        dao.insert(new Routing("FG-200", 1, "CNC", new BigDecimal("45.5"), new BigDecimal("1.00")));
 
-        Routing found = dao.find("FG-100");
-        assertEquals("CNC", found.getMachineType());
-        assertEquals(0, new BigDecimal("1.50").compareTo(found.getMinutesPerUnit()));
-        assertNull(dao.find("FG-999"));
+        List<Routing> found = dao.findSteps("FG-100");
+        assertEquals(1, found.size());
+        assertEquals(1, found.get(0).getStepNo());
+        assertEquals("CNC", found.get(0).getMachineType());
+        assertEquals(0, BigDecimal.ZERO.compareTo(found.get(0).getSetupMinutes()));
+        assertEquals(0, new BigDecimal("1.50").compareTo(found.get(0).getMinutesPerUnit()));
+        assertTrue(dao.findSteps("FG-999").isEmpty());
 
-        Map<String, Routing> all = dao.findAll();
+        Map<String, List<Routing>> all = dao.findAll();
         assertEquals(2, all.size());
-        assertEquals("PRESS", all.get("FG-200").getMachineType());
-        assertEquals(0, new BigDecimal("0.25").compareTo(all.get("FG-200").getMinutesPerUnit()));
+        List<Routing> steps = all.get("FG-200");
+        assertEquals(2, steps.size());
+        assertEquals("CNC", steps.get(0).getMachineType());
+        assertEquals(0, new BigDecimal("45.5").compareTo(steps.get(0).getSetupMinutes()));
+        assertEquals(2, steps.get(1).getStepNo());
+        assertEquals("PRESS", steps.get(1).getMachineType());
+        assertEquals(0, new BigDecimal("0.25").compareTo(steps.get(1).getMinutesPerUnit()));
+    }
+
+    @Test(expected = SQLException.class)
+    public void routingStepNumbersAreUniquePerProduct() throws SQLException {
+        RoutingDao dao = new RoutingDao(conn);
+        dao.insert(new Routing("FG-100", "CNC", new BigDecimal("1.50")));
+        dao.insert(new Routing("FG-100", "PRESS", new BigDecimal("1.50")));
+    }
+
+    // ---- CalendarDao ----
+
+    @Test
+    public void shiftsAndDowntimeRoundTripPerMachine() throws SQLException {
+        seedOrdersAndMachines();
+        CalendarDao dao = new CalendarDao(conn);
+        dao.insertShift(new ShiftWindow("CNC-01", 2, 360, 840));
+        dao.insertShift(new ShiftWindow("CNC-01", 1, 840, 1320));
+        dao.insertShift(new ShiftWindow("CNC-01", 1, 360, 840));
+        long first = dao.insertDowntime(new Downtime("CNC-02", at("2017-03-06 10:00"), at("2017-03-06 14:00"),
+                "Spindle service"));
+        long second = dao.insertDowntime(new Downtime("CNC-02", at("2017-02-01 10:00"), at("2017-02-01 11:00"),
+                "Old window"));
+        assertEquals(first + 1, second);
+
+        Map<String, List<ShiftWindow>> shifts = dao.findShifts();
+        assertEquals(1, shifts.size());
+        List<ShiftWindow> cnc1 = shifts.get("CNC-01");
+        assertEquals(3, cnc1.size());
+        assertEquals(1, cnc1.get(0).getDayOfWeek());
+        assertEquals(360, cnc1.get(0).getStartMinute());
+        assertEquals(840, cnc1.get(0).getEndMinute());
+        assertEquals(840, cnc1.get(1).getStartMinute());
+        assertEquals(2, cnc1.get(2).getDayOfWeek());
+
+        Map<String, List<Downtime>> down = dao.findDowntimeEndingAfter(at("2017-03-01 00:00"));
+        assertEquals(1, down.size());
+        assertEquals(1, down.get("CNC-02").size());
+        Downtime d = down.get("CNC-02").get(0);
+        assertEquals(at("2017-03-06 10:00").getTime(), d.getStartTime().getTime());
+        assertEquals(at("2017-03-06 14:00").getTime(), d.getEndTime().getTime());
+        assertEquals("Spindle service", d.getReason());
+    }
+
+    @Test
+    public void shiftOutsideTheDayIsRejectedByTheSchema() throws SQLException {
+        seedOrdersAndMachines();
+        try (PreparedStatement ps = conn.prepareStatement(
+                "INSERT INTO machine_shifts (machine_id, day_of_week, start_minute, end_minute) "
+                + "VALUES ('CNC-01', 1, 1320, 1500)")) {
+            ps.executeUpdate();
+            throw new AssertionError("shift past midnight was accepted");
+        } catch (SQLException expected) {
+            // ck_shift_minutes
+        }
     }
 
     // ---- BomDao ----
@@ -463,6 +541,29 @@ public class DaoTest {
     }
 
     @Test
+    public void scheduleInsertBatchStoresStepAndSegmentType() throws SQLException {
+        seedOrdersAndMachines();
+        ScheduleEntry setup = entry("PO-1", "CNC-01", "2017-03-01 08:00", "2017-03-01 08:30");
+        setup.setStepNo(2);
+        setup.setSegmentType(ScheduleEntry.SETUP);
+        List<ScheduleEntry> batch = new ArrayList<>();
+        batch.add(setup);
+        batch.add(entry("PO-1", "CNC-01", "2017-03-01 08:30", "2017-03-01 10:00"));
+        new ScheduleDao(conn).insertBatch(batch);
+
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT step_no, segment_type FROM production_schedule ORDER BY start_time");
+             ResultSet rs = ps.executeQuery()) {
+            assertTrue(rs.next());
+            assertEquals(2, rs.getInt(1));
+            assertEquals("SETUP", rs.getString(2));
+            assertTrue(rs.next());
+            assertEquals(1, rs.getInt(1));
+            assertEquals("RUN", rs.getString(2));
+        }
+    }
+
+    @Test
     public void scheduleInsertBatchOfNothingWritesNothing() throws SQLException {
         assertTrue(new ScheduleDao(conn).insertBatch(new ArrayList<ScheduleEntry>()).isEmpty());
         assertEquals(0, countRows("SELECT COUNT(*) FROM production_schedule", null));
@@ -499,6 +600,26 @@ public class DaoTest {
         Map<String, Date> latest = dao.latestEndByMachine();
         assertEquals(1, latest.size());
         assertEquals(at("2017-03-01 11:30").getTime(), latest.get("CNC-01").getTime());
+    }
+
+    @Test
+    public void lastProductByMachineIsTheProductOfTheLatestRow() throws SQLException {
+        seedOrdersAndMachines();
+        OrderDao orders = new OrderDao(conn);
+        ProductionOrder other = order("PO-9", "OPEN", "2017-03-10", 5);
+        other.setProductId("FG-200");
+        orders.upsert(other);
+        ScheduleDao dao = new ScheduleDao(conn);
+        List<ScheduleEntry> batch = new ArrayList<>();
+        batch.add(entry("PO-9", "CNC-01", "2017-03-01 10:00", "2017-03-01 11:30"));
+        batch.add(entry("PO-1", "CNC-01", "2017-03-01 08:00", "2017-03-01 10:00"));
+        batch.add(entry("PO-2", "CNC-02", "2017-03-01 08:00", "2017-03-01 10:00"));
+        dao.insertBatch(batch);
+
+        Map<String, String> last = dao.lastProductByMachine();
+        assertEquals(2, last.size());
+        assertEquals("FG-200", last.get("CNC-01"));
+        assertEquals("FG-100", last.get("CNC-02"));
     }
 
     // ---- QualityDao ----

@@ -57,6 +57,7 @@ public class EndToEndIT {
 
         DbWait.Result scheduled = ok("schedule", "--from", FROM, "--to", TO);
         assertTrue(scheduled.out, scheduled.out.contains("Scheduled: 2"));
+        assertTrue(scheduled.out, scheduled.out.contains("Late: 0"));
         assertTrue(scheduled.out, scheduled.out.contains("000001000106 INSUFFICIENT_MATERIAL"));
 
         ok("quality", "record", "--order", "000001000102", "--type", "VISUAL", "--result", "PASS",
@@ -64,13 +65,17 @@ public class EndToEndIT {
 
         DbWait.Result kpi = ok("kpi", "--from", FROM, "--to", TO, "--csv");
 
-        // Schedule rows: the two OPEN orders whose material is covered.
-        List<String> scheduledOrders = column("SELECT order_id FROM production_schedule ORDER BY order_id");
+        // Schedule rows: the two OPEN orders whose material is covered, one row per segment.
+        List<String> scheduledOrders = column("SELECT DISTINCT order_id FROM production_schedule ORDER BY order_id");
         assertEquals("[000001000101, 000001000104]", scheduledOrders.toString());
-        assertEquals("[CNC]", column("SELECT m.machine_type FROM production_schedule s "
-                + "JOIN machines m ON m.machine_id = s.machine_id WHERE s.order_id = '000001000101'").toString());
-        assertEquals("[PRESS-01]", column("SELECT machine_id FROM production_schedule "
-                + "WHERE order_id = '000001000104'").toString());
+        // FG-100: CNC (setup + run) then PRESS (setup + run); CNC-01 is down, so CNC-02.
+        assertEquals("[1 CNC-02 SETUP, 1 CNC-02 RUN, 2 PRESS-01 SETUP, 2 PRESS-01 RUN]",
+                column("SELECT step_no || ' ' || machine_id || ' ' || segment_type FROM production_schedule "
+                + "WHERE order_id = '000001000101' ORDER BY start_time").toString());
+        // FG-200: setup, then a run split at the 14:00 press shift end.
+        assertEquals("[PRESS-01 SETUP, PRESS-01 RUN, PRESS-01 RUN]",
+                column("SELECT machine_id || ' ' || segment_type FROM production_schedule "
+                + "WHERE order_id = '000001000104' ORDER BY start_time").toString());
         assertEquals(2, intValue("SELECT COUNT(*) FROM production_orders WHERE status = 'SCHEDULED'"));
         assertEquals("[OPEN]", column("SELECT status FROM production_orders WHERE order_id = '000001000106'")
                 .toString());
@@ -91,7 +96,9 @@ public class EndToEndIT {
         assertEquals("section,key,value", csv.split("\n")[0].trim());
         assertTrue(csv, csv.contains("orders,SCHEDULED,2"));
         assertTrue(csv, csv.contains("orders,TOTAL,7"));
-        assertTrue(csv, csv.contains("machine_hours,PRESS-01,2"));
+        // Working time only: PRESS-01 20 + 100 + 25 + 55 + 65 min, CNC-02 30 + 250 min.
+        assertTrue(csv, csv.contains("machine_hours,PRESS-01,4.42"));
+        assertTrue(csv, csv.contains("machine_hours,CNC-02,4.67"));
         assertTrue(csv, csv.contains("below_reorder,RM-PAINT,80"));
         assertTrue(csv, csv.contains("quality,overall_pass_rate,100"));
         assertTrue(csv, csv.contains("quality,orders_inspected,1"));

@@ -243,10 +243,15 @@ public class Main {
             public void execute(Connection conn, AppConfig config, PrintStream out) throws SQLException {
                 ScheduleResult result = new ProductionScheduler(conn, config).generateSchedule(from, to);
                 SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd HH:mm");
-                out.println("Scheduled: " + result.getScheduled().size());
+                out.println("Scheduled: " + result.getScheduledOrders().size());
                 for (ScheduleEntry e : result.getScheduled()) {
-                    out.println(String.format("  %-14s %-10s %s - %s", e.getOrderId(), e.getMachineId(),
-                            f.format(e.getStartTime()), f.format(e.getEndTime())));
+                    out.println(String.format("  %-14s %2d %-10s %-5s %s - %s", e.getOrderId(), e.getStepNo(),
+                            e.getMachineId(), e.getSegmentType(), f.format(e.getStartTime()),
+                            f.format(e.getEndTime())));
+                }
+                out.println("Late: " + result.getLate().size());
+                for (String orderId : result.getLate()) {
+                    out.println("  " + orderId);
                 }
                 out.println("Skipped: " + result.getSkipped().size());
                 for (Map.Entry<String, SkipReason> e : result.getSkipped().entrySet()) {

@@ -5,6 +5,7 @@
 CREATE SEQUENCE seq_schedule START WITH 1 INCREMENT BY 1;
 CREATE SEQUENCE seq_quality_check START WITH 1 INCREMENT BY 1;
 CREATE SEQUENCE seq_movement START WITH 1 INCREMENT BY 1;
+CREATE SEQUENCE seq_downtime START WITH 1 INCREMENT BY 1;
 
 CREATE TABLE production_orders (
     order_id        VARCHAR2(20) PRIMARY KEY,
@@ -29,10 +30,40 @@ CREATE TABLE machines (
     last_maintenance    DATE
 );
 
+-- One row per routing step; steps run in step_no order, each on its own machine type.
+-- setup_minutes is charged when the machine last ran a different product.
 CREATE TABLE product_routing (
-    product_id          VARCHAR2(20) PRIMARY KEY,
+    product_id          VARCHAR2(20) NOT NULL,
+    step_no             NUMBER(3) DEFAULT 1 NOT NULL,
     machine_type        VARCHAR2(50) NOT NULL,
-    minutes_per_unit    NUMBER(6,2) NOT NULL
+    setup_minutes       NUMBER(6,2) DEFAULT 0 NOT NULL,
+    minutes_per_unit    NUMBER(6,2) NOT NULL,
+    CONSTRAINT pk_product_routing PRIMARY KEY (product_id, step_no),
+    CONSTRAINT ck_routing_step CHECK (step_no >= 1),
+    CONSTRAINT ck_routing_minutes CHECK (setup_minutes >= 0 AND minutes_per_unit >= 0)
+);
+
+-- Weekly working windows per machine, in minutes from local midnight in schedule.timezone.
+-- day_of_week: 1 = Monday ... 7 = Sunday. A machine with no rows works around the clock.
+-- A shift that crosses midnight is two rows, one per day.
+CREATE TABLE machine_shifts (
+    machine_id          VARCHAR2(20) NOT NULL REFERENCES machines(machine_id),
+    day_of_week         NUMBER(1) NOT NULL,
+    start_minute        NUMBER(4) NOT NULL,
+    end_minute          NUMBER(4) NOT NULL,
+    CONSTRAINT pk_machine_shifts PRIMARY KEY (machine_id, day_of_week, start_minute),
+    CONSTRAINT ck_shift_day CHECK (day_of_week BETWEEN 1 AND 7),
+    CONSTRAINT ck_shift_minutes CHECK (start_minute >= 0 AND end_minute <= 1440 AND start_minute < end_minute)
+);
+
+-- Dated windows in which a machine does not work (maintenance, holidays).
+CREATE TABLE machine_downtime (
+    downtime_id         NUMBER(19) PRIMARY KEY,
+    machine_id          VARCHAR2(20) NOT NULL REFERENCES machines(machine_id),
+    start_time          TIMESTAMP NOT NULL,
+    end_time            TIMESTAMP NOT NULL,
+    reason              VARCHAR2(100),
+    CONSTRAINT ck_downtime_window CHECK (end_time > start_time)
 );
 
 CREATE TABLE material_inventory (
@@ -66,10 +97,13 @@ CREATE TABLE production_schedule (
     schedule_id     NUMBER(19) PRIMARY KEY,
     order_id        VARCHAR2(20) REFERENCES production_orders(order_id),
     machine_id      VARCHAR2(20) REFERENCES machines(machine_id),
+    step_no         NUMBER(3) DEFAULT 1 NOT NULL,
+    segment_type    VARCHAR2(10) DEFAULT 'RUN' NOT NULL,
     start_time      TIMESTAMP NOT NULL,
     end_time        TIMESTAMP NOT NULL,
     status          VARCHAR2(20) DEFAULT 'SCHEDULED',
-    created_at      TIMESTAMP DEFAULT SYSTIMESTAMP
+    created_at      TIMESTAMP DEFAULT SYSTIMESTAMP,
+    CONSTRAINT ck_segment_type CHECK (segment_type IN ('SETUP', 'RUN'))
 );
 
 CREATE TABLE quality_checks (
@@ -88,3 +122,4 @@ CREATE INDEX idx_orders_due ON production_orders(due_date);
 CREATE INDEX idx_schedule_time ON production_schedule(start_time, end_time);
 CREATE INDEX idx_quality_order ON quality_checks(order_id);
 CREATE INDEX idx_movements_material ON inventory_movements(material_id);
+CREATE INDEX idx_downtime_machine ON machine_downtime(machine_id, start_time);

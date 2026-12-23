@@ -19,10 +19,11 @@ public class SchemaLoaderTest {
 
     private static final List<String> TABLES = Arrays.asList(
             "PRODUCTION_ORDERS", "MACHINES", "PRODUCTION_SCHEDULE", "MATERIAL_INVENTORY",
-            "QUALITY_CHECKS", "PRODUCT_ROUTING", "BILL_OF_MATERIALS", "INVENTORY_MOVEMENTS");
+            "QUALITY_CHECKS", "PRODUCT_ROUTING", "BILL_OF_MATERIALS", "INVENTORY_MOVEMENTS",
+            "MACHINE_SHIFTS", "MACHINE_DOWNTIME");
 
     private static final List<String> SEQUENCES = Arrays.asList(
-            "SEQ_SCHEDULE", "SEQ_QUALITY_CHECK", "SEQ_MOVEMENT");
+            "SEQ_SCHEDULE", "SEQ_QUALITY_CHECK", "SEQ_MOVEMENT", "SEQ_DOWNTIME");
 
     private Connection conn;
 
@@ -50,9 +51,13 @@ public class SchemaLoaderTest {
         assertTrue(columnExists("PRODUCTION_ORDERS", "SOURCE"));
         assertTrue(columnExists("MATERIAL_INVENTORY", "QUANTITY_RESERVED"));
         assertTrue(columnExists("PRODUCT_ROUTING", "MINUTES_PER_UNIT"));
+        assertTrue(columnExists("PRODUCT_ROUTING", "STEP_NO"));
+        assertTrue(columnExists("PRODUCT_ROUTING", "SETUP_MINUTES"));
+        assertTrue(columnExists("PRODUCTION_SCHEDULE", "STEP_NO"));
+        assertTrue(columnExists("PRODUCTION_SCHEDULE", "SEGMENT_TYPE"));
         assertTrue(columnExists("BILL_OF_MATERIALS", "QTY_PER_UNIT"));
         for (String index : Arrays.asList("IDX_ORDERS_STATUS", "IDX_ORDERS_DUE",
-                "IDX_SCHEDULE_TIME", "IDX_QUALITY_ORDER", "IDX_MOVEMENTS_MATERIAL")) {
+                "IDX_SCHEDULE_TIME", "IDX_QUALITY_ORDER", "IDX_MOVEMENTS_MATERIAL", "IDX_DOWNTIME_MACHINE")) {
             assertTrue("missing index " + index, indexExists(index));
         }
     }

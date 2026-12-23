@@ -22,8 +22,9 @@ import com.example.erp.model.ScheduleEntry;
 public class ScheduleDao {
 
     private static final String INSERT_SQL =
-            "INSERT INTO production_schedule (schedule_id, order_id, machine_id, start_time, end_time, status) "
-            + "VALUES (?, ?, ?, ?, ?, ?)";
+            "INSERT INTO production_schedule "
+            + "(schedule_id, order_id, machine_id, step_no, segment_type, start_time, end_time, status) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
 
     private static final BigDecimal MILLIS_PER_HOUR = BigDecimal.valueOf(3600000L);
 
@@ -51,9 +52,11 @@ public class ScheduleDao {
                 ps.setLong(1, ids.get(i));
                 ps.setString(2, e.getOrderId());
                 ps.setString(3, e.getMachineId());
-                ps.setTimestamp(4, new Timestamp(e.getStartTime().getTime()));
-                ps.setTimestamp(5, new Timestamp(e.getEndTime().getTime()));
-                ps.setString(6, e.getStatus());
+                ps.setInt(4, e.getStepNo());
+                ps.setString(5, e.getSegmentType());
+                ps.setTimestamp(6, new Timestamp(e.getStartTime().getTime()));
+                ps.setTimestamp(7, new Timestamp(e.getEndTime().getTime()));
+                ps.setString(8, e.getStatus());
                 ps.addBatch();
             }
             ps.executeBatch();
@@ -101,5 +104,24 @@ public class ScheduleDao {
             }
         }
         return latest;
+    }
+
+    /**
+     * Product of the latest scheduled work per machine (the row with the latest end, ties
+     * broken by the highest schedule id), ordered by machine id; unscheduled machines are
+     * absent. The planner uses it to decide whether the next job needs a setup.
+     */
+    public Map<String, String> lastProductByMachine() throws SQLException {
+        Map<String, String> last = new LinkedHashMap<>();
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT s.machine_id, o.product_id FROM production_schedule s "
+                + "JOIN production_orders o ON o.order_id = s.order_id "
+                + "ORDER BY s.machine_id, s.end_time, s.schedule_id");
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                last.put(rs.getString(1), rs.getString(2));
+            }
+        }
+        return last;
     }
 }

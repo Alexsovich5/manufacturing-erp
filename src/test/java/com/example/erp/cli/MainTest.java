@@ -126,7 +126,9 @@ public class MainTest {
         assertEquals(1, queryInt("SELECT COUNT(*) FROM machines WHERE status = 'MAINTENANCE'"));
         assertEquals(2, queryInt("SELECT COUNT(*) FROM machines WHERE machine_type = 'CNC' AND status = 'OPERATIONAL'"));
         assertEquals(1, queryInt("SELECT COUNT(*) FROM machines WHERE machine_type = 'PRESS' AND status = 'OPERATIONAL'"));
-        assertEquals(3, queryInt("SELECT COUNT(*) FROM product_routing"));
+        assertEquals(4, queryInt("SELECT COUNT(*) FROM product_routing"));
+        assertEquals(20, queryInt("SELECT COUNT(*) FROM machine_shifts"));
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM machine_downtime"));
         assertEquals(1, queryInt("SELECT COUNT(*) FROM material_inventory "
                 + "WHERE quantity_available - quantity_reserved <= reorder_level"));
     }
@@ -167,9 +169,17 @@ public class MainTest {
 
         assertEquals(err, 0, run("schedule", "--from", "2017-03-01", "--to", "2017-03-31"));
         assertTrue(out, out.contains("Scheduled: 2"));
+        assertTrue(out, out.contains("Late: 0"));
         assertTrue(out, out.contains("Skipped: 1"));
         assertTrue(out, out.contains("000001000106 INSUFFICIENT_MATERIAL"));
-        assertEquals(2, queryInt("SELECT COUNT(*) FROM production_schedule"));
+        // FG-100 runs on CNC-02 (CNC-01 is down 08:00-12:00), then on the press.
+        assertTrue(out, out.contains("000001000101    1 CNC-02     SETUP 2017-03-01 06:00 - 2017-03-01 06:30"));
+        assertTrue(out, out.contains("000001000101    1 CNC-02     RUN   2017-03-01 06:30 - 2017-03-01 10:40"));
+        assertTrue(out, out.contains("000001000101    2 PRESS-01   RUN   2017-03-01 11:00 - 2017-03-01 12:40"));
+        // FG-200 pauses at the press shift end and resumes the next morning.
+        assertTrue(out, out.contains("000001000104    1 PRESS-01   RUN   2017-03-02 06:00 - 2017-03-02 07:05"));
+        assertEquals(2, queryInt("SELECT COUNT(DISTINCT order_id) FROM production_schedule"));
+        assertEquals(7, queryInt("SELECT COUNT(*) FROM production_schedule"));
         assertEquals(2, queryInt("SELECT COUNT(*) FROM production_orders WHERE status = 'SCHEDULED'"));
     }
 
@@ -185,7 +195,7 @@ public class MainTest {
         assertEquals(err, 0, run("schedule", "--from", "2017-03-01", "--to", "2017-03-31"));
 
         assertTrue(out, out.contains("Scheduled: 0"));
-        assertEquals(2, queryInt("SELECT COUNT(*) FROM production_schedule"));
+        assertEquals(7, queryInt("SELECT COUNT(*) FROM production_schedule"));
         assertEquals(2, queryInt("SELECT COUNT(*) FROM production_orders WHERE status = 'SCHEDULED'"));
         assertEquals(reserved, queryInt("SELECT SUM(quantity_reserved) FROM material_inventory"));
         assertEquals(movements, queryInt("SELECT COUNT(*) FROM inventory_movements"));

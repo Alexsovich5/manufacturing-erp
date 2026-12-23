@@ -49,7 +49,7 @@ public class SchemaIT {
 
         DbWait.Result r = DbWait.cli("init-db", "--reset");
         assertEquals(r.err, 0, r.code);
-        assertEquals(8, userTables());
+        assertEquals(10, userTables());
         assertEquals(0, count("SELECT COUNT(*) FROM machines"));
     }
 
@@ -65,7 +65,7 @@ public class SchemaIT {
         assertEquals(r.err, 0, r.code);
         r = DbWait.cli("init-db", "--reset");
         assertEquals(r.err, 0, r.code);
-        assertEquals(8, userTables());
+        assertEquals(10, userTables());
         assertEquals(0, count("SELECT COUNT(*) FROM machines"));
     }
 
@@ -75,6 +75,6 @@ public class SchemaIT {
         assertEquals(r.err, 0, r.code);
         r = DbWait.cli("init-db");
         assertEquals(2, r.code);
-        assertEquals(8, userTables());
+        assertEquals(10, userTables());
     }
 }

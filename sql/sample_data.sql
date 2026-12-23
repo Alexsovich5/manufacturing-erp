@@ -1,4 +1,5 @@
--- Sample master data for the demo: machines, routings, bills of materials and stock.
+-- Sample master data for the demo: machines, shift calendars, downtime, routings, bills of
+-- materials and stock.
 -- Products FG-100, FG-200 and FG-300 match the material numbers (PLNBEZ) in the fake SAP
 -- fixtures. RM-PAINT starts below its reorder level, and its stock does not cover an
 -- FG-300 order of 250 units, so that order is skipped by the scheduler.
@@ -12,9 +13,45 @@ INSERT INTO machines (machine_id, machine_type, capacity_per_hour, status, locat
 INSERT INTO machines (machine_id, machine_type, capacity_per_hour, status, location, last_maintenance)
     VALUES ('PRESS-02', 'PRESS', 80, 'MAINTENANCE', 'HALL-B', DATE '2017-02-27');
 
-INSERT INTO product_routing (product_id, machine_type, minutes_per_unit) VALUES ('FG-100', 'CNC', 0.50);
-INSERT INTO product_routing (product_id, machine_type, minutes_per_unit) VALUES ('FG-200', 'PRESS', 0.80);
-INSERT INTO product_routing (product_id, machine_type, minutes_per_unit) VALUES ('FG-300', 'CNC', 1.20);
+-- FG-100 is machined, then pressed; FG-200 is pressed; FG-300 is machined. Setup minutes
+-- are charged when a machine last ran a different product.
+INSERT INTO product_routing (product_id, step_no, machine_type, setup_minutes, minutes_per_unit)
+    VALUES ('FG-100', 1, 'CNC', 30, 0.50);
+INSERT INTO product_routing (product_id, step_no, machine_type, setup_minutes, minutes_per_unit)
+    VALUES ('FG-100', 2, 'PRESS', 20, 0.20);
+INSERT INTO product_routing (product_id, step_no, machine_type, setup_minutes, minutes_per_unit)
+    VALUES ('FG-200', 1, 'PRESS', 25, 0.80);
+INSERT INTO product_routing (product_id, step_no, machine_type, setup_minutes, minutes_per_unit)
+    VALUES ('FG-300', 1, 'CNC', 45, 1.20);
+
+-- Shift calendars (minutes from midnight in schedule.timezone, 1 = Monday): the CNC hall
+-- runs two shifts, 06:00-22:00, the press hall one shift, 06:00-14:00, Monday to Friday.
+INSERT INTO machine_shifts (machine_id, day_of_week, start_minute, end_minute) VALUES ('CNC-01', 1, 360, 1320);
+INSERT INTO machine_shifts (machine_id, day_of_week, start_minute, end_minute) VALUES ('CNC-01', 2, 360, 1320);
+INSERT INTO machine_shifts (machine_id, day_of_week, start_minute, end_minute) VALUES ('CNC-01', 3, 360, 1320);
+INSERT INTO machine_shifts (machine_id, day_of_week, start_minute, end_minute) VALUES ('CNC-01', 4, 360, 1320);
+INSERT INTO machine_shifts (machine_id, day_of_week, start_minute, end_minute) VALUES ('CNC-01', 5, 360, 1320);
+INSERT INTO machine_shifts (machine_id, day_of_week, start_minute, end_minute) VALUES ('CNC-02', 1, 360, 1320);
+INSERT INTO machine_shifts (machine_id, day_of_week, start_minute, end_minute) VALUES ('CNC-02', 2, 360, 1320);
+INSERT INTO machine_shifts (machine_id, day_of_week, start_minute, end_minute) VALUES ('CNC-02', 3, 360, 1320);
+INSERT INTO machine_shifts (machine_id, day_of_week, start_minute, end_minute) VALUES ('CNC-02', 4, 360, 1320);
+INSERT INTO machine_shifts (machine_id, day_of_week, start_minute, end_minute) VALUES ('CNC-02', 5, 360, 1320);
+INSERT INTO machine_shifts (machine_id, day_of_week, start_minute, end_minute) VALUES ('PRESS-01', 1, 360, 840);
+INSERT INTO machine_shifts (machine_id, day_of_week, start_minute, end_minute) VALUES ('PRESS-01', 2, 360, 840);
+INSERT INTO machine_shifts (machine_id, day_of_week, start_minute, end_minute) VALUES ('PRESS-01', 3, 360, 840);
+INSERT INTO machine_shifts (machine_id, day_of_week, start_minute, end_minute) VALUES ('PRESS-01', 4, 360, 840);
+INSERT INTO machine_shifts (machine_id, day_of_week, start_minute, end_minute) VALUES ('PRESS-01', 5, 360, 840);
+INSERT INTO machine_shifts (machine_id, day_of_week, start_minute, end_minute) VALUES ('PRESS-02', 1, 360, 840);
+INSERT INTO machine_shifts (machine_id, day_of_week, start_minute, end_minute) VALUES ('PRESS-02', 2, 360, 840);
+INSERT INTO machine_shifts (machine_id, day_of_week, start_minute, end_minute) VALUES ('PRESS-02', 3, 360, 840);
+INSERT INTO machine_shifts (machine_id, day_of_week, start_minute, end_minute) VALUES ('PRESS-02', 4, 360, 840);
+INSERT INTO machine_shifts (machine_id, day_of_week, start_minute, end_minute) VALUES ('PRESS-02', 5, 360, 840);
+
+-- CNC-01 is down for a spindle service on the first morning of the demo horizon, so the
+-- first FG-100 order finishes earlier on CNC-02.
+INSERT INTO machine_downtime (downtime_id, machine_id, start_time, end_time, reason)
+    VALUES (seq_downtime.NEXTVAL, 'CNC-01', TIMESTAMP '2017-03-01 08:00:00', TIMESTAMP '2017-03-01 12:00:00',
+            'Spindle service');
 
 INSERT INTO material_inventory (material_id, material_name, quantity_available, quantity_reserved,
         reorder_level, unit_of_measure, warehouse_location)
